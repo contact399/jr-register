@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#1f3864">
-<script src="jr-reg.js?v=20261206b"></script>
+<script src="jr-reg.js?v=20261206c"></script>
 <script>
 /* Jupiter Rain · Register — shared logic (no data in this file).
  * Reads bank CSV files (Chase checking/savings, Chase card, Bank of America), works out who each line is
@@ -17,8 +17,8 @@
   var CATEGORIES = ['Sales', 'Bills', 'Expenses', 'Taxes', 'Owner / personal', 'Transfers',
     'Credit card payments', 'Other income / refunds', 'Loans', 'Paid for others', 'Adjustments'];
   var TYPES = {
-    'Sales': ['Sales receipt', 'Platform payout', 'Returned deposit', 'Melt lot'],
-    'Bills': ['Supplier invoice', 'Auction purchase', 'Memo / consignment', 'Unvault PO', 'Melt lot'],
+    'Sales': ['Sales receipt', 'Platform payout', 'Returned deposit', 'Melt lot', 'Broker deal'],
+    'Bills': ['Supplier invoice', 'Auction purchase', 'Memo / consignment', 'Unvault PO', 'Melt lot', 'Broker deal'],
     'Expenses': ['Software & subscriptions', 'Travel', 'Travel & local transport', 'Meals', 'Shipping & insurance',
       'Bank fees', 'Card processing fees', 'Payroll', 'Trade shows', 'Phone', 'Advertising', 'Tools & supplies',
       'Grading / lab fees', 'Petty cash — office expenses', 'Rent / office', 'Office supplies', 'Dues & memberships',
@@ -35,12 +35,13 @@
   };
   var LOAN_DIR = { 'Lent money': 'out', 'Borrowed': 'in', 'Repayment received': 'in', 'We repaid': 'out', 'Paid for them': 'out', 'Paid back to us': 'in' };
   var UPLOADIFY_CATS = ['Sales', 'Bills'];
-  var ZOHO_ONLY_TYPES = ['Melt lot'];   // Sales/Bills types that never go to Uploadify (melt goes in lots, not items)
+  var ZOHO_ONLY_TYPES = ['Melt lot', 'Broker deal'];   // Sales/Bills types that never go to Uploadify (melt goes in lots; broker deals aren't our stock)
 
   /* ---------- where each line gets recorded ---------- */
   // Rule: anything physical → Uploadify (then synced to Zoho); everything else → Zoho only.
   function goesTo(category, type) {
     if (type === 'Melt lot') return category === 'Sales' ? 'Zoho only · invoice to refinery, per lot #' : 'Zoho only · bill from Sonalore, per lot #';
+    if (type === 'Broker deal') return category === 'Sales' ? 'Zoho only · broker deal: invoice to the buyer + payment' : 'Zoho only · broker deal: bill from the seller + payment';
     switch (category) {
       case 'Sales': return type === 'Platform payout' ? 'Zoho · match to the platform payout' : 'Uploadify invoice → syncs to Zoho';
       case 'Bills':
@@ -497,7 +498,7 @@ tr.tot td{font-weight:800;border-top:2px solid var(--ink)}
 (function(){
 'use strict';
 var C = window.JRReg, S = { tab: 'week', rows: [], accounts: [], rules: [], years: [], counts: {}, balances: {}, loans: [], imports: [] };
-var F = { acct: '', cat: '', month: '', q: '', upl: 'to_record', limit: 200 };
+var F = { acct: '', cat: '', month: '', q: '', upl: 'to_record', zoho: 'ready', limit: 200 };
 var $ = function (id) { return document.getElementById(id); };
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function money(n, sign){ var v = Math.abs(Number(n)||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}); return (sign ? (Number(n) < 0 ? '−$' : '+$') : (Number(n) < 0 ? '−$' : '$')) + v; }
@@ -530,10 +531,10 @@ function load(year){
 $('year').addEventListener('change', function(){ load(this.value); });
 
 /* ---------- tabs ---------- */
-var TABS = [['week','This week'],['review','Review'],['register','Register'],['uploadify','Uploadify'],['docs','Invoices & bills'],['cash','Rokar'],['people','People'],['partners','Partnerships'],['loans','Loans & owed'],['import','Import'],['reports','Reports'],['guide','Guide'],['accounts','Accounts']];
+var TABS = [['week','This week'],['review','Review'],['register','Register'],['uploadify','Uploadify'],['zoho','Zoho'],['docs','Invoices & bills'],['cash','Rokar'],['people','People'],['partners','Partnerships'],['loans','Loans & owed'],['import','Import'],['reports','Reports'],['guide','Guide'],['accounts','Accounts']];
 function renderTabs(){
   $('tabs').innerHTML = TABS.map(function(t){
-    var n = t[0] === 'week' ? weekChecks().filter(function(c){ return c.st === 'bad'; }).length : t[0] === 'review' ? S.counts.review : t[0] === 'uploadify' ? S.counts.uploadify : 0;
+    var n = t[0] === 'week' ? weekChecks().filter(function(c){ return c.st === 'bad'; }).length : t[0] === 'review' ? S.counts.review : t[0] === 'uploadify' ? S.counts.uploadify : t[0] === 'zoho' ? zohoReady().length : 0;
     return '<button type="button" data-tab="' + t[0] + '"' + (S.tab === t[0] ? ' class="on" aria-current="page"' : '') + '>' + t[1] + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>';
   }).join('') + '<button type="button" onclick="window.open(\'https://app.jupiterrain.com/petty.html\', \'_blank\')">Petty cash ↗</button><button type="button" onclick="location.href=\'payroll.html\'">Payroll</button>';
 }
@@ -560,7 +561,7 @@ var VIEWS = {};
 VIEWS.review = function(){
   var list = S.rows.filter(function(r){ return r.status !== 'void' && r.review === '1'; }).sort(function(a,b){ return a.date < b.date ? 1 : -1; });
   if (!list.length) return noInvoiceSection() + '<div class="msg ok">Nothing to review. Everything is sorted.</div>';
-  var h = '<div class="msg info">These lines need a decision. Check the suggestion, change it if needed, then tap OK. For a sale or a stock bill, tap <b>OK → link</b> to go straight to its Uploadify invoice or purchase, or <b>OK · not for Uploadify</b> if it won’t go on Uploadify. Tick “Always” to remember the name for next time.</div>' +
+  var h = '<div class="msg info">These lines need a decision. Check the suggestion, change it if needed, then tap OK. For a sale or a stock bill, tap <b>OK → link</b> to go straight to its Uploadify invoice or purchase, or <b>OK · not for Uploadify</b> if it goes straight to Zoho (broker deal or expense). Tick “Always” to remember the name for next time.</div>' +
     '<button type="button" class="btn ghost sm" data-act="acceptAll" style="margin-bottom:10px">OK all ' + list.length + ' as suggested</button>';
   return noInvoiceSection() + h + list.slice(0, 80).map(reviewCard).join('') + (list.length > 80 ? '<div class="muted small">Showing 80 of ' + list.length + '. Sort these and the rest will show.</div>' : '');
 };
@@ -580,6 +581,79 @@ function reviewCard(r){
     '<button type="button" class="btn" data-act="reviewLink" data-id="' + esc(r.id) + '">OK → link to ' + (r.dir === 'in' ? 'invoice' : 'bill') + '</button>' +
     (r.uploadify && r.uploadify !== 'recorded' && r.uploadify !== 'bill_done' ? '<button type="button" class="btn ghost" data-act="reviewNoUpl" data-id="' + esc(r.id) + '">OK · not for Uploadify</button>' : '') +
     '<button type="button" class="btn ghost" data-act="edit" data-id="' + esc(r.id) + '">More…</button></div></div>';
+}
+
+/* ---------- Not for Uploadify → straight to Zoho (broker deal or expense) ---------- */
+var NU = { id: '', review: false };
+function notUplForm(id, fromReview){
+  var r = S.rows.filter(function(x){ return x.id === id; })[0];
+  if (!r) return toast('Line not found. Refresh.', 1);
+  NU = { id: id, review: !!fromReview && !!$('c-' + id) };
+  var curT = r.category === 'Expenses' ? r.type : '';
+  openSheet('<h3>Not for Uploadify</h3><div class="small muted">' + esc(r.date) + ' · ' + esc(r.party || r.description || '—') + ' · ' + (r.dir === 'in' ? '+' : '−') + money(r.amount) + '</div>' +
+    '<div class="small" style="margin:10px 0 6px">It goes straight to Zoho. What is it?</div>' +
+    '<button type="button" class="btn full" data-act="nuGo" data-v="broker">Broker deal</button>' +
+    '<div class="small muted" style="margin:4px 0 12px">We arranged a sale between two other parties. In Zoho: ' + (r.dir === 'in' ? 'an invoice to the buyer' : 'a bill from the seller') + ' plus this payment. If there is a Register invoice or bill for it, link it on Invoices &amp; bills.</div>' +
+    (r.dir === 'out' ? '<label>Expense type</label><select id="nu-type">' + (C.TYPES['Expenses'] || []).map(function(t){ return '<option' + (t === curT ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select>' +
+      '<button type="button" class="btn full" data-act="nuGo" data-v="expense">Expense</button>' : '') +
+    '<button type="button" class="btn ghost full" data-act="nuGo" data-v="none">Just take it off Uploadify</button><button type="button" class="btn ghost full" data-act="close">Cancel</button>');
+}
+function notUplGo(b){
+  var v = b.getAttribute('data-v'), r = S.rows.filter(function(x){ return x.id === NU.id; })[0];
+  if (!r) return toast('Line not found. Refresh.', 1);
+  var p = { uploadify: '' }, z = C.zohoStatus(r.notes), rest = C.withZoho(r.notes, '');
+  if (v === 'broker') { p.category = r.dir === 'in' ? 'Sales' : 'Bills'; p.type = 'Broker deal'; }
+  if (v === 'expense') { p.category = 'Expenses'; p.type = $('nu-type').value; }
+  if (NU.review) {
+    var pe = $('p-' + r.id), ce = $('c-' + r.id), te = $('t-' + r.id);
+    if (pe) p.party = pe.value.trim();
+    if (v === 'none' && ce && ce.value) { p.category = ce.value; p.type = te ? te.value : r.type; }
+    p.review = ''; rest = rest.replace(/^Suggested:.*$/, '').trim();
+  }
+  p.notes = C.withZoho(rest, z || 'not_yet');
+  document.querySelectorAll('#sheet [data-act="nuGo"]').forEach(function(x){ x.disabled = true; });
+  call('update', [r.id], p).then(function(u){
+    upsert(u); closeSheet(); render();
+    toast(v === 'broker' ? 'Broker deal · goes straight to Zoho' : v === 'expense' ? 'Expense · goes straight to Zoho' : 'Taken off Uploadify');
+  }, function(x){ document.querySelectorAll('#sheet [data-act="nuGo"]').forEach(function(y){ y.disabled = false; }); toast(x.message, 1); });
+}
+
+/* ---------- Zoho tab: lines that go straight to Zoho; Claude posts expenses and broker deals (from the clean Zoho start) ---------- */
+var ZOHO_START = '2027-01-01';
+function zKind(r){ return r.type === 'Broker deal' ? 'broker' : r.category === 'Expenses' ? 'expense' : ''; }
+function zAsked(r){ var m = String(r.notes || '').match(/Zoho asked of Claude \d{4}-\d\d-\d\d/g); return m ? m[m.length - 1].slice(-10) : ''; }
+function zStraight(r){ return r.status !== 'void' && C.needsZoho(r.category) && C.zohoStatus(r.notes) !== 'recorded' && r.uploadify !== 'to_record' && r.uploadify !== 'recorded' && !/^bill_/.test(r.uploadify || ''); }
+function zohoReady(){ return S.rows.filter(function(r){ return zStraight(r) && zKind(r) && r.date >= ZOHO_START && !zAsked(r); }); }
+VIEWS.zoho = function(){
+  var all = S.rows.filter(zStraight);
+  var ready = all.filter(function(r){ return zKind(r) && r.date >= ZOHO_START; }), other = all.filter(function(r){ return !zKind(r) && r.date >= ZOHO_START; }), before = all.filter(function(r){ return r.date < ZOHO_START; });
+  var chips = '<div class="chips">' + [['ready','Expenses & broker deals · ' + ready.length],['other','Other Zoho lines · ' + other.length],['before','Before Jan 1, 2027 · ' + before.length]].map(function(c){ return '<button type="button" class="chip' + (F.zoho === c[0] ? ' on' : '') + '" data-act="zoho" data-v="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div>';
+  var can = F.zoho === 'ready', list = (F.zoho === 'other' ? other : F.zoho === 'before' ? before : ready).slice().sort(function(a, b){ return a.date > b.date ? 1 : a.date < b.date ? -1 : 0; });
+  var info = F.zoho === 'before' ? '<div class="msg info">These are from before the clean Zoho start (Jan 1, 2027). They go into Zoho through the opening balances, so Claude doesn’t post them one by one.</div>'
+    : F.zoho === 'other' ? '<div class="msg info">Straight-to-Zoho lines that aren’t expenses or broker deals (transfers, loans, taxes, owner, other income). Record them in Zoho, then tap Mark recorded in Zoho.</div>'
+    : '<div class="msg info">Expenses and broker deals go straight to Zoho, not Uploadify. Tick the ones that are ready and tap <b>Claude: post to Zoho</b>. Claude makes the Zoho entry, writes “Added by Claude from JR Register” in its notes, and marks the line Recorded here.</div>';
+  var miss = {}; list.forEach(function(r){ var a = acct(r.account); if (!a.zoho) miss[r.account] = a.name; });
+  var mk = Object.keys(miss), warn = can && mk.length ? '<div class="msg warn">Set the Zoho account for ' + mk.map(function(k){ return esc(miss[k]); }).join(', ') + ' on the Accounts tab first. Claude won’t post without it.</div>' : '';
+  if (!list.length) return chips + info + '<div class="msg ok">Nothing here' + (can && String(S.today || '') < ZOHO_START ? ' yet. Claude starts posting with lines dated Jan 1, 2027.' : '.') + '</div>';
+  return chips + info + warn +
+    (can ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button type="button" class="btn" data-act="zAsk">Claude: post ticked to Zoho</button><button type="button" class="btn ghost sm" data-act="zAll" data-v="1">Tick all</button><button type="button" class="btn ghost sm" data-act="zAll" data-v="0">Untick all</button></div>' : '') +
+    list.slice(0, 300).map(function(r){ var a = zAsked(r), k = zKind(r);
+      return '<div class="card"><div style="display:flex;gap:10px;align-items:flex-start">' +
+        (can ? '<input type="checkbox" class="z-on" data-id="' + esc(r.id) + '"' + (a ? '' : ' checked') + ' style="width:22px;height:22px;flex:0 0 auto;margin-top:2px" aria-label="Post this line to Zoho">' : '') +
+        '<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(r.party || r.description || '—') + '</b><b class="' + r.dir + '">' + (r.dir === 'in' ? '+' : '−') + money(r.amount) + '</b></div>' +
+        '<div class="small muted">' + esc(r.date) + ' · ' + esc(short(r.account)) + ' · ' + esc(k === 'broker' ? 'Broker deal' : [r.category, r.type].filter(String).join(' / ')) + (a ? ' · <span class="pill b">Sent to Claude ' + esc(a) + '</span>' : '') + '</div>' +
+        '<div class="desc">' + esc(r.description) + '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' + (can ? '<button type="button" class="btn sm" data-act="zAsk" data-id="' + esc(r.id) + '">' + (a ? 'Send to Claude again' : 'Claude: post to Zoho') + '</button>' : '') +
+        '<button type="button" class="btn ghost sm" data-act="zRec" data-id="' + esc(r.id) + '">Mark recorded in Zoho</button><button type="button" class="btn ghost sm" data-act="edit" data-id="' + esc(r.id) + '">Edit</button></div></div></div></div>';
+    }).join('') + (list.length > 300 ? '<div class="small muted">Showing 300 of ' + list.length + '.</div>' : '');
+};
+function zohoAsk(b, ids){
+  ids = (ids || []).filter(Boolean);
+  if (!ids.length) return toast('Tick at least one line', 1);
+  if (ids.length > 25) return toast('Send at most 25 at a time', 1);
+  var t = b.textContent; b.disabled = true; b.textContent = 'Sending…';
+  call('zohoAsk', ids, '').then(function(r){ upsert(r.rows); render(); toast('Sent to Claude: ' + ids.length + ' line' + (ids.length === 1 ? '' : 's') + '. Each turns Recorded when it’s in Zoho.'); },
+    function(x){ b.disabled = false; b.textContent = t; toast(x.message, 1); });
 }
 
 VIEWS.register = function(){
@@ -636,7 +710,7 @@ function r2(n){ return Math.round((Number(n) || 0) * 100) / 100; }
 function applied(payId){ return r2(piecesOf(payId).reduce(function(s, a){ return s + a.amount; }, 0)); }
 function waitingOn(uplId, notPay){ return r2(S.pay.allocs.filter(function(a){ return a.uplId === uplId && a.payId !== notPay && (a.state === 'linked' || a.state === 'sent'); }).reduce(function(s, a){ return s + a.amount; }, 0)); }
 function uplName(u){ return (u.party || 'No name') + (u.contact && u.contact !== u.party ? ' · ' + u.contact : ''); }
-function linkable(r){ return r.status !== 'void' && (r.dir === 'in' ? r.category === 'Sales' && r.type !== 'Platform payout' : r.category === 'Bills' && C.ZOHO_ONLY_TYPES.indexOf(r.type) < 0); }
+function linkable(r){ return r.status !== 'void' && C.ZOHO_ONLY_TYPES.indexOf(r.type) < 0 && (r.dir === 'in' ? r.category === 'Sales' && r.type !== 'Platform payout' : r.category === 'Bills'); }
 function needsInvoice(r){ return linkable(r) && r.uploadify === 'to_record' && !piecesOf(r.id).length; }
 function docWord(r){ return r.dir === 'in' ? 'invoice' : 'purchase'; }
 function askedNote(r){ var m = String(r.notes || '').match(/(Asked Shivansh|Invoice asked of Claude|Purchase asked of Claude) (\d{4}-\d\d-\d\d)/g); return m ? m[m.length - 1] : ''; }
@@ -1791,11 +1865,12 @@ function acctForm(key){
   openSheet('<h3>' + (key ? 'Edit account' : 'Add an account') + '</h3><label>Short code (letters/numbers)</label><input id="ac-key" value="' + esc(a.key || '') + '"' + (key ? ' disabled' : '') + ' placeholder="e.g. CH4417">' +
     '<label>Name</label><input id="ac-name" value="' + esc(a.name || '') + '" placeholder="Chase checking …4417"><div class="row"><div><label>Bank</label><input id="ac-bank" value="' + esc(a.bank || '') + '"></div><div><label>Last 4 digits</label><input id="ac-l4" value="' + esc(a.last4 || '') + '" inputmode="numeric"></div></div>' +
     '<div class="row"><div><label>Kind</label><select id="ac-kind">' + ['checking','savings','card','wallet','cash'].map(function(k){ return '<option' + (a.kind === k ? ' selected' : '') + '>' + k + '</option>'; }).join('') + '</select></div><div><label>Personal card?</label><select id="ac-pers"><option value="">No</option><option value="yes"' + (a.personal === 'yes' ? ' selected' : '') + '>Yes — business lines only</option></select></div></div>' +
+    '<label>Zoho account (exact name in Zoho Books)</label><input id="ac-zoho" value="' + esc(a.zoho || '') + '" placeholder="e.g. Chase …7081">' +
     '<button type="button" class="btn full" data-act="acctSave">Save</button><button type="button" class="btn ghost full" data-act="close">Cancel</button>');
 }
 function acctSave(btn){
   btn.disabled = true;
-  call('saveAccount', { key: $('ac-key').value, name: $('ac-name').value.trim(), bank: $('ac-bank').value.trim(), last4: $('ac-l4').value.trim(), kind: $('ac-kind').value, personal: $('ac-pers').value })
+  call('saveAccount', { key: $('ac-key').value, name: $('ac-name').value.trim(), bank: $('ac-bank').value.trim(), last4: $('ac-l4').value.trim(), kind: $('ac-kind').value, personal: $('ac-pers').value, zoho: $('ac-zoho').value.trim() })
     .then(function(a){ S.accounts = S.accounts.filter(function(x){ return x.key !== a.key; }).concat([a]).sort(function(x,y){ return (x.order||99)-(y.order||99); }); closeSheet(); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; });
 }
 
@@ -1864,9 +1939,13 @@ document.addEventListener('click', function(e){
   if (act === 'editSave') return editSave(b);
   if (act === 'void') return voidIt(b);
   if (act === 'reviewOk') return reviewOk(id, b);
-  if (act === 'reviewNoUpl') return reviewOk(id, b, false, { uploadify: '' });
-  if (act === 'notUpl') { b.disabled = true;
-    return call('update', [id], { uploadify: '' }).then(function(u){ upsert(u); render(); toast('Not for Uploadify. To undo: Edit the line → Uploadify → To record.'); }, function(x){ b.disabled = false; toast(x.message, 1); }); }
+  if (act === 'reviewNoUpl') return notUplForm(id, true);
+  if (act === 'notUpl') return notUplForm(id, false);
+  if (act === 'nuGo') return notUplGo(b);
+  if (act === 'zoho') { F.zoho = b.getAttribute('data-v'); return render(); }
+  if (act === 'zAll') { document.querySelectorAll('.z-on').forEach(function(x){ x.checked = b.getAttribute('data-v') === '1'; }); return; }
+  if (act === 'zAsk') return zohoAsk(b, id ? [id] : Array.prototype.map.call(document.querySelectorAll('.z-on:checked'), function(x){ return x.getAttribute('data-id'); }));
+  if (act === 'zRec') { b.disabled = true; var zr = S.rows.filter(function(x){ return x.id === id; })[0]; return quickSet(id, { notes: C.withZoho(zr ? zr.notes : '', 'recorded') }, 'Marked recorded in Zoho'); }
   if (act === 'reviewLink') return reviewOk(id, b, true);
   if (act === 'acceptAll') return acceptAll(b);
   if (act === 'recorded') return setUpl(id, 'recorded');
