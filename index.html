@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#1f3864">
-<script src="jr-reg.js?v=20261206e"></script>
+<script src="jr-reg.js?v=20261206f"></script>
 <script>
 /* Jupiter Rain · Register — shared logic (no data in this file).
  * Reads bank CSV files (Chase checking/savings, Chase card, Bank of America), works out who each line is
@@ -1666,16 +1666,16 @@ function addForm(kind, preset){
     h += '<label>What happened</label><select id="f-otype">' + [['Received for them','We received money for them (we hold it)'],['Paid for them','We paid someone for them'],['Paid back to them','We paid their money back to them'],['Used for their purchase','They bought from us with the money we hold'],['Paid back to us','They paid us back']].map(function(t){ return '<option value="' + t[0] + '"' + (ED.othersType === t[0] ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select>' +
       '<div class="small muted" id="f-ohint" style="margin-top:4px"></div>' +
       '<label>Who (person or company)</label><input id="f-party" list="others-people" value="' + esc(preset.party || '') + '"><datalist id="others-people">' + uniq(S.loans.filter(function(r){ return r.category === 'Paid for others'; }).map(function(r){ return r.party; })).map(function(p){ return '<option value="' + esc(p) + '">'; }).join('') + '</datalist>' +
-      '<label>Paid from / into</label><select id="f-acct">' + acctOptions(preset.account || 'CH7081') + '</select>' +
+      '<label>Paid from / into</label><select id="f-acct">' + acctOptions(preset.account || 'CH7081', function(a){ return a.key !== 'OFFSET'; }) + '</select>' +
       '<div class="small muted">Kept out of your expenses and listed under Loans &amp; owed with what still needs billing. If the line already came in from the bank or card file, open that line instead and change its category to “Paid for others”.</div>';
   } else if (k === 'loan') {
     h += '<label>What happened?</label><div class="seg" style="grid-auto-flow:row;grid-template-columns:1fr 1fr">' + ['Lent money','Borrowed','Repayment received','We repaid'].map(function(t){ return '<button type="button" data-act="ltype" data-v="' + t + '"' + (ED.loanType === t ? ' class="on"' : '') + '>' + t + ' · ' + C.LOAN_DIR[t] + '</button>'; }).join('') + '</div>' +
       '<label>Person / company</label><input id="f-party" list="loan-people" value="' + esc(preset.party || '') + '"><datalist id="loan-people">' + uniq(S.loans.map(function(r){ return r.party; })).map(function(p){ return '<option value="' + esc(p) + '">'; }).join('') + '</datalist>' +
-      '<label>Paid from / into</label><select id="f-acct">' + acctOptions(preset.account || 'CASH', function(a){ return a.kind !== 'card'; }) + '</select>' +
+      '<label>Paid from / into</label><select id="f-acct">' + acctOptions(preset.account || 'CASH', function(a){ return a.kind !== 'card' && a.key !== 'OFFSET'; }) + '</select>' +
       '<div class="small muted">Rokar moves the Rokar balance. A bank account: when that bank file is imported, the same line is matched to this entry instead of being added twice.</div>';
   } else {
     h += '<div class="seg" style="margin-bottom:4px"><button type="button" data-act="dir" data-v="in"' + (ED.dir === 'in' ? ' class="on"' : '') + '>Money in</button><button type="button" data-act="dir" data-v="out"' + (ED.dir === 'out' ? ' class="on"' : '') + '>Money out</button></div>';
-    if (k === 'bank') h += '<label>Account</label><select id="f-acct">' + acctOptions(preset.account || 'CH7081', function(a){ return a.kind !== 'cash'; }) + '</select>';
+    if (k === 'bank') h += '<label>Account</label><select id="f-acct">' + acctOptions(preset.account || 'CH7081', function(a){ return a.kind !== 'cash' && a.kind !== 'offset'; }) + '</select>';
     var cat = preset.category || (k === 'cash' ? (ED.dir === 'in' ? 'Sales' : 'Expenses') : (ED.dir === 'in' ? 'Sales' : 'Bills'));
     h += '<div class="row"><div><label>Category</label>' + catSelect('f-cat', cat) + '</div><div><label>Type</label>' + typeSelect('f-type', cat, preset.type || defType(cat)) + '</div></div>' +
       ppHtml('f-party', preset.party || '', 'Who (customer / vendor)', function(){ return ED && ED.dir === 'in'; }) +
@@ -1686,8 +1686,8 @@ function addForm(kind, preset){
     '<div id="f-hint"></div><button type="button" class="btn full" data-act="addSave">Save</button><button type="button" class="btn ghost full" data-act="close">Cancel</button>';
   openSheet(h); hint(); otypeHint();
 }
-var OHINT = { 'Received for them': 'Money came in that belongs to them. It is not your income; it shows as “we hold” on their ledger.',
-  'Paid for them': 'You paid someone on their behalf. It is not your expense; it adds to what they owe you (bill them, or take it from money you hold).',
+var OHINT = { 'Received for them': 'Money came in that belongs to them. It is not your income; it shows as “we hold” on their ledger. Already holding money for them from before? Pick “Opening balance (no bank)” as the account.',
+  'Paid for them': 'You paid someone on their behalf. It is not your expense; it adds to what they owe you (bill them, or take it from money you hold). For an amount they already owed before, pick “Opening balance (no bank)”.',
   'Paid back to them': 'You returned their money to them.',
   'Used for their purchase': 'No money moves: the money you hold for them pays for something they bought from you. The sale goes to the Uploadify queue so you can link it to their invoice.',
   'Paid back to us': 'They repaid money you had paid for them.' };
