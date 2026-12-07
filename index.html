@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#1f3864">
-<script src="jr-reg.js?v=20261206c"></script>
+<script src="jr-reg.js?v=20261206d"></script>
 <script>
 /* Jupiter Rain · Register — shared logic (no data in this file).
  * Reads bank CSV files (Chase checking/savings, Chase card, Bank of America), works out who each line is
@@ -30,10 +30,10 @@
     'Credit card payments': ['Card payment'],
     'Other income / refunds': ['Interest', 'Bank credit / fee reversal', 'Refund', 'Returned outgoing wire', 'Tax refund', 'Other'],
     'Loans': ['Lent money', 'Borrowed', 'Repayment received', 'We repaid'],
-    'Paid for others': ['Paid for them', 'Paid back to us'],
+    'Paid for others': ['Paid for them', 'Paid back to us', 'Received for them', 'Paid back to them', 'Used for their purchase'],
     'Adjustments': ['Cash count', 'Opening balance']
   };
-  var LOAN_DIR = { 'Lent money': 'out', 'Borrowed': 'in', 'Repayment received': 'in', 'We repaid': 'out', 'Paid for them': 'out', 'Paid back to us': 'in' };
+  var LOAN_DIR = { 'Lent money': 'out', 'Borrowed': 'in', 'Repayment received': 'in', 'We repaid': 'out', 'Paid for them': 'out', 'Paid back to us': 'in', 'Received for them': 'in', 'Paid back to them': 'out', 'Used for their purchase': 'out' };
   var UPLOADIFY_CATS = ['Sales', 'Bills'];
   var ZOHO_ONLY_TYPES = ['Melt lot', 'Broker deal'];   // Sales/Bills types that never go to Uploadify (melt goes in lots; broker deals aren't our stock)
 
@@ -1052,24 +1052,25 @@ function othersSection(){
   var by = {};
   S.loans.forEach(function(r){ if (r.status === 'void' || r.category !== 'Paid for others') return; var k = r.party || '—';
     by[k] = by[k] || { name: k, net: 0, unbilled: 0, rows: [] };
-    by[k].net += (r.type === 'Paid back to us' ? -1 : 1) * Number(r.amount);
-    if (r.type !== 'Paid back to us' && r.billed !== 'billed') by[k].unbilled += Number(r.amount); by[k].rows.push(r); });
+    by[k].net += (r.dir === 'in' ? -1 : 1) * Number(r.amount);
+    if (r.type === 'Paid for them' && r.billed !== 'billed') by[k].unbilled += Number(r.amount); by[k].rows.push(r); });
   var people = Object.keys(by).map(function(k){ return by[k]; }).sort(function(a,b){ return b.net - a.net; });
   var owed = 0, unb = 0, held = 0; people.forEach(function(p){ if (p.net > 0.004) owed += p.net; else if (p.net < -0.004) held -= p.net; unb += p.unbilled; });
-  return '<h2 style="font-size:17px;margin:18px 0 8px">Paid for others — to bill</h2>' +
+  return '<h2 style="font-size:17px;margin:18px 0 8px">Clients’ money &amp; paid for others</h2>' +
+    '<div class="small muted" style="margin-bottom:8px">Money you receive for a client is theirs, not your income: it shows as “we hold”. Settle it by paying them back, paying someone for them, or using it for something they buy from you.</div>' +
     '<div class="stats"><div class="stat"><div class="l">Owed back to us</div><div class="n in">' + money(owed) + '</div></div><div class="stat"><div class="l">Their money we hold</div><div class="n out">' + money(held) + '</div></div><div class="stat"><div class="l">Not billed yet</div><div class="n out">' + money(unb) + '</div></div></div>' +
-    '<button type="button" class="btn full" data-act="add" data-kind="others" style="margin:0 0 10px">+ Paid for someone</button>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px"><button type="button" class="btn" data-act="add" data-kind="others" data-otype="Received for them">+ Received for a client</button><button type="button" class="btn ghost" data-act="add" data-kind="others">+ Paid for someone</button></div>' +
     (people.length ? people.map(function(p){
       var st = p.net > 0.004 ? '<span class="pill s">owes us ' + money(p.net) + '</span>' : p.net < -0.004 ? '<span class="pill r">we hold ' + money(-p.net) + ' of theirs</span>' : '<span class="pill">settled</span>';
       return '<div class="card"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(p.name) + '</b>' + st + '</div>' +
         (p.unbilled > 0.004 ? '<div class="small out" style="margin-top:4px">' + money(p.unbilled) + ' not billed yet</div>' : '') +
         p.rows.sort(function(a,b){ return a.date < b.date ? 1 : -1; }).map(function(r){
-          var tag = r.type === 'Paid back to us' ? 'paid back' : r.billed === 'billed' ? 'billed' : '<button type="button" class="btn ghost sm" data-act="billed" data-id="' + esc(r.id) + '" style="min-height:30px;padding:4px 8px">Mark billed</button>';
+          var tag = r.type !== 'Paid for them' ? esc(OTAG[r.type] || r.type) : r.billed === 'billed' ? 'billed' : '<button type="button" class="btn ghost sm" data-act="billed" data-id="' + esc(r.id) + '" style="min-height:30px;padding:4px 8px">Mark billed</button>';
           return txLine(r, tag); }).join('') +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn ghost sm" data-act="add" data-kind="others" data-party="' + esc(p.name) + '">+ Paid for ' + esc(p.name) + '</button>' +
-        '<button type="button" class="btn ghost sm" data-act="add" data-kind="others" data-party="' + esc(p.name) + '" data-back="1">They paid us back</button></div></div>';
-    }).join('') : '<div class="msg info">Nothing yet. When you pay for something on someone else’s behalf, add it here so it stays out of your expenses and you can see what to bill.</div>');
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' + [['Received for them','Received for ' + p.name],['Paid for them','Paid someone for ' + p.name],['Paid back to them','Paid back to ' + p.name],['Used for their purchase','Used for ' + p.name + '’s purchase'],['Paid back to us','They paid us back']].map(function(x){ return '<button type="button" class="btn ghost sm" data-act="add" data-kind="others" data-party="' + esc(p.name) + '" data-otype="' + esc(x[0]) + '">' + esc(x[1]) + '</button>'; }).join('') + '</div></div>';
+    }).join('') : '<div class="msg info">Nothing yet. When you receive money for a client, or pay for something on someone else’s behalf, add it here so it stays out of your income and expenses.</div>');
 }
+var OTAG = { 'Paid back to us': 'paid back to us', 'Received for them': 'received for them', 'Paid back to them': 'paid back to them', 'Used for their purchase': 'used for their purchase' };
 
 /* ---------- People: one account per person ----------
  * Balance = Uploadify (open invoices − open purchases) + register (loans, money held, paid for others) + extra.
@@ -1080,7 +1081,7 @@ function ppNm(s){ return String(s || '').toLowerCase().replace(/\([^)]*\)/g, ' '
 function ppSign(r){   // + they owe us / − we owe them, for one register line
   var a = Number(r.amount) || 0;
   if (r.category === 'Loans') return (r.type === 'Lent money' || r.type === 'We repaid') ? a : -a;
-  if (r.category === 'Paid for others') return r.type === 'Paid back to us' ? -a : a;
+  if (r.category === 'Paid for others') return r.dir === 'in' ? -a : a;
   return 0;
 }
 function ppBuild(){
@@ -1661,8 +1662,9 @@ function addForm(kind, preset){
   ED = { kind: kind || 'cash', dir: preset.dir || 'in', loanType: preset.loanType || 'Lent money' };
   var k = ED.kind, h = '<h3>Add to the register</h3><div class="seg" style="margin-bottom:10px">' + [['cash','Rokar'],['loan','Loan'],['others','Paid for others'],['bank','Check / wire / other']].map(function(x){ return '<button type="button" data-act="kind" data-v="' + x[0] + '"' + (k === x[0] ? ' class="on"' : '') + '>' + x[1] + '</button>'; }).join('') + '</div>';
   if (k === 'others') {
-    ED.othersType = preset.back ? 'Paid back to us' : 'Paid for them';
-    h += '<div class="seg" style="margin-bottom:4px">' + ['Paid for them','Paid back to us'].map(function(t){ return '<button type="button" data-act="otype" data-v="' + t + '"' + (ED.othersType === t ? ' class="on"' : '') + '>' + t + '</button>'; }).join('') + '</div>' +
+    ED.othersType = preset.otype && C.LOAN_DIR[preset.otype] ? preset.otype : preset.back ? 'Paid back to us' : 'Paid for them';
+    h += '<label>What happened</label><select id="f-otype">' + [['Received for them','We received money for them (we hold it)'],['Paid for them','We paid someone for them'],['Paid back to them','We paid their money back to them'],['Used for their purchase','They bought from us with the money we hold'],['Paid back to us','They paid us back']].map(function(t){ return '<option value="' + t[0] + '"' + (ED.othersType === t[0] ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select>' +
+      '<div class="small muted" id="f-ohint" style="margin-top:4px"></div>' +
       '<label>Who (person or company)</label><input id="f-party" list="others-people" value="' + esc(preset.party || '') + '"><datalist id="others-people">' + uniq(S.loans.filter(function(r){ return r.category === 'Paid for others'; }).map(function(r){ return r.party; })).map(function(p){ return '<option value="' + esc(p) + '">'; }).join('') + '</datalist>' +
       '<label>Paid from / into</label><select id="f-acct">' + acctOptions(preset.account || 'CH7081') + '</select>' +
       '<div class="small muted">Kept out of your expenses and listed under Loans &amp; owed with what still needs billing. If the line already came in from the bank or card file, open that line instead and change its category to “Paid for others”.</div>';
@@ -1682,8 +1684,16 @@ function addForm(kind, preset){
   h += '<div class="row"><div><label>Amount ($)</label><input id="f-amt" inputmode="decimal" placeholder="0.00" style="font-weight:700;font-size:18px"></div><div><label>Date</label><input id="f-date" type="date" value="' + today() + '"></div></div>' +
     '<label>Notes / invoice / SKU</label><input id="f-notes" placeholder="optional">' +
     '<div id="f-hint"></div><button type="button" class="btn full" data-act="addSave">Save</button><button type="button" class="btn ghost full" data-act="close">Cancel</button>';
-  openSheet(h); hint();
+  openSheet(h); hint(); otypeHint();
 }
+var OHINT = { 'Received for them': 'Money came in that belongs to them. It is not your income; it shows as “we hold” on their ledger.',
+  'Paid for them': 'You paid someone on their behalf. It is not your expense; it adds to what they owe you (bill them, or take it from money you hold).',
+  'Paid back to them': 'You returned their money to them.',
+  'Used for their purchase': 'No money moves: the money you hold for them pays for something they bought from you. The sale goes to the Uploadify queue so you can link it to their invoice.',
+  'Paid back to us': 'They repaid money you had paid for them.' };
+function otypeHint(){ var s = $('f-otype'), h = $('f-ohint'); if (!s || !h) return; ED.othersType = s.value; h.textContent = OHINT[s.value] || '';
+  var ac = $('f-acct'); if (ac) { ac.disabled = s.value === 'Used for their purchase'; if (ac.previousElementSibling) ac.previousElementSibling.style.opacity = ac.disabled ? .4 : 1; } }
+document.addEventListener('change', function(e){ if (e.target && e.target.id === 'f-otype') otypeHint(); });
 /* Name box with suggestions: as you type it lists matching names (register + Requests customers).
    If nothing matches, "+ Add" saves a new customer to Requests (money in) or just uses the new vendor name (money out). */
 var PPK = {};
@@ -1752,11 +1762,16 @@ function addSave(btn){
   var amt = C.num($('f-amt').value), date = $('f-date').value, party = ($('f-party') || {}).value || '', notes = $('f-notes').value;
   if (!(amt > 0)) return toast('Enter an amount', 1);
   var e = { date: date, amount: amt, party: party.trim(), notes: notes.trim(), source: 'manual' };
-  if (ED.kind === 'others') { if (!e.party) return toast('Who was it for?', 1); e.category = 'Paid for others'; e.type = ED.othersType; e.dir = C.LOAN_DIR[ED.othersType]; e.account = $('f-acct').value; e.uploadify = ''; }
+  var extra = null;
+  if (ED.kind === 'others') { if (!e.party) return toast('Who was it for?', 1); ED.othersType = ($('f-otype') || {}).value || ED.othersType; e.category = 'Paid for others'; e.type = ED.othersType; e.dir = C.LOAN_DIR[ED.othersType]; e.account = $('f-acct').value; e.uploadify = '';
+    if (e.type === 'Used for their purchase') {   // no money moves: their held money pays our invoice. Two lines on the Offset account that cancel out.
+      e.account = 'OFFSET';
+      extra = { date: e.date, account: 'OFFSET', dir: 'in', amount: amt, category: 'Sales', type: 'Sales receipt', party: e.party, notes: ('Paid with their money we hold' + (e.notes ? ' · ' + e.notes : '')).slice(0, 400), uploadify: 'to_record', source: 'manual' };
+    } }
   else if (ED.kind === 'loan') { if (!e.party) return toast('Whose loan is it?', 1); e.category = 'Loans'; e.type = ED.loanType; e.dir = C.LOAN_DIR[ED.loanType]; e.account = $('f-acct').value; e.uploadify = ''; }
   else { e.dir = ED.dir; e.category = $('f-cat').value; e.type = $('f-type').value; e.account = ED.kind === 'cash' ? 'CASH' : $('f-acct').value; if ($('f-ref')) e.ref = $('f-ref').value.trim(); if (!e.category) return toast('Pick a category', 1); }
   btn.disabled = true; btn.textContent = 'Saving…';
-  call('add', [e]).then(function(r){ upsert(r); bumpBal(r); closeSheet(); toast('Saved'); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; btn.textContent = 'Save'; });
+  call('add', extra ? [e, extra] : [e]).then(function(r){ upsert(r); bumpBal(r); closeSheet(); toast(extra ? 'Saved. The sale is in the Uploadify queue: link it to their invoice.' : 'Saved'); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; btn.textContent = 'Save'; });
 }
 function bumpBal(list, sign){ (list || []).forEach(function(r){ if (!r || r.status === 'void') return; S.balances[r.account] = Math.round(((S.balances[r.account] || 0) + (sign || 1) * signed(r)) * 100) / 100; }); }
 function countForm(){
@@ -1786,7 +1801,7 @@ function editForm(id){
     '<div class="row"><div><label>Check # / ref</label><input id="e-ref" value="' + esc(r.ref) + '"></div><div><label>Uploadify</label><select id="e-upl">' + [['','Not for Uploadify'],['to_record','To record'],['recorded','Recorded'],['bill_expense','Bill queued · expense'],['bill_nonstock','Bill queued · non-stock'],['bill_done','Bill entered']].map(function(o){ return '<option value="' + o[0] + '"' + (r.uploadify === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div></div>' +
     (r.category ? '<div class="small muted" style="margin-top:6px">Goes to: <b>' + esc(C.goesTo(r.category, r.type)) + '</b></div>' : '') +
     '<label>Zoho</label><select id="e-zoho">' + [['','—'],['not_yet','Not yet in Zoho'],['recorded','Recorded in Zoho']].map(function(o){ return '<option value="' + o[0] + '"' + (C.zohoStatus(r.notes) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
-    (r.category === 'Paid for others' && r.type !== 'Paid back to us' ? '<label>Billed to them?</label><select id="e-billed"><option value="">Not billed yet</option><option value="billed"' + (r.billed === 'billed' ? ' selected' : '') + '>Billed</option></select>' : '') +
+    (r.category === 'Paid for others' && r.type === 'Paid for them' ? '<label>Billed to them?</label><select id="e-billed"><option value="">Not billed yet</option><option value="billed"' + (r.billed === 'billed' ? ' selected' : '') + '>Billed</option></select>' : '') +
     '<label>Notes</label><textarea id="e-notes">' + esc(r.notes) + '</textarea>' +
     (r.dir === 'out' && !/^bill_/.test(r.uploadify) && r.uploadify !== 'to_record' && r.uploadify !== 'recorded' ? '<div class="card" style="margin-top:10px;background:var(--gold-soft)"><b class="small">Send to Uploadify as a bill</b><div class="row" style="margin-top:6px"><button type="button" class="btn sm" data-act="billQueue" data-v="bill_expense">Expense</button><button type="button" class="btn ghost sm" data-act="billQueue" data-v="bill_nonstock">Non-stock bill</button></div><div class="small muted" style="margin-top:4px">Saves your changes and puts it in the Uploadify bills queue. Claude enters it as a purchase when you ask.</div></div>' : '') +
     (C.keyOf(r.description) ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--ink)"><input type="checkbox" id="e-always" style="width:auto"> Always sort “' + esc(C.keyOf(r.description)) + '” like this</label>' : '') +
@@ -1864,7 +1879,7 @@ function acctForm(key){
   var a = key ? acct(key) : {};
   openSheet('<h3>' + (key ? 'Edit account' : 'Add an account') + '</h3><label>Short code (letters/numbers)</label><input id="ac-key" value="' + esc(a.key || '') + '"' + (key ? ' disabled' : '') + ' placeholder="e.g. CH4417">' +
     '<label>Name</label><input id="ac-name" value="' + esc(a.name || '') + '" placeholder="Chase checking …4417"><div class="row"><div><label>Bank</label><input id="ac-bank" value="' + esc(a.bank || '') + '"></div><div><label>Last 4 digits</label><input id="ac-l4" value="' + esc(a.last4 || '') + '" inputmode="numeric"></div></div>' +
-    '<div class="row"><div><label>Kind</label><select id="ac-kind">' + ['checking','savings','card','wallet','cash'].map(function(k){ return '<option' + (a.kind === k ? ' selected' : '') + '>' + k + '</option>'; }).join('') + '</select></div><div><label>Personal card?</label><select id="ac-pers"><option value="">No</option><option value="yes"' + (a.personal === 'yes' ? ' selected' : '') + '>Yes — business lines only</option></select></div></div>' +
+    '<div class="row"><div><label>Kind</label><select id="ac-kind">' + ['checking','savings','card','wallet','cash','offset'].map(function(k){ return '<option' + (a.kind === k ? ' selected' : '') + '>' + k + '</option>'; }).join('') + '</select></div><div><label>Personal card?</label><select id="ac-pers"><option value="">No</option><option value="yes"' + (a.personal === 'yes' ? ' selected' : '') + '>Yes — business lines only</option></select></div></div>' +
     '<label>Zoho account (exact name in Zoho Books)</label><input id="ac-zoho" value="' + esc(a.zoho || '') + '" placeholder="e.g. Chase …7081">' +
     '<button type="button" class="btn full" data-act="acctSave">Save</button><button type="button" class="btn ghost full" data-act="close">Cancel</button>');
 }
@@ -1919,7 +1934,7 @@ document.addEventListener('click', function(e){
   if (/^pt(F|Open|Edit|Save|Ask|Import)$/.test(act)) return ptAct(act, b);
   if (act === 'reload') return load(S.year);
   if (act === 'weekCopy') return weekCopy();
-  if (act === 'add') return addForm(b.getAttribute('data-kind') || (S.tab === 'loans' ? 'loan' : 'cash'), { party: b.getAttribute('data-party') || '', back: b.getAttribute('data-back') === '1' });
+  if (act === 'add') return addForm(b.getAttribute('data-kind') || (S.tab === 'loans' ? 'loan' : 'cash'), { party: b.getAttribute('data-party') || '', back: b.getAttribute('data-back') === '1', otype: b.getAttribute('data-otype') || '' });
   if (act === 'otype') { ED.othersType = b.getAttribute('data-v'); b.parentNode.querySelectorAll('button').forEach(function(x){ x.classList.toggle('on', x === b); }); return; }
   if (act === 'billed') return quickSet(id, { billed: 'billed' }, 'Marked billed');
   if (act === 'billCancel') return quickSet(id, { uploadify: '' }, 'Taken out of the queue');
