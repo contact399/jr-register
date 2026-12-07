@@ -6,7 +6,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#1f3864">
-<script src="jr-reg.js?v=20261206f"></script>
+<script src="jr-reg.js?v=20261207a"></script>
 <script>
 /* Jupiter Rain · Register — shared logic (no data in this file).
  * Reads bank CSV files (Chase checking/savings, Chase card, Bank of America), works out who each line is
@@ -561,7 +561,7 @@ var VIEWS = {};
 VIEWS.review = function(){
   var list = S.rows.filter(function(r){ return r.status !== 'void' && r.review === '1'; }).sort(function(a,b){ return a.date < b.date ? 1 : -1; });
   if (!list.length) return noInvoiceSection() + '<div class="msg ok">Nothing to review. Everything is sorted.</div>';
-  var h = '<div class="msg info">These lines need a decision. Check the suggestion, change it if needed, then tap OK. For a sale or a stock bill, tap <b>OK → link</b> to go straight to its Uploadify invoice or purchase, or <b>OK · not for Uploadify</b> if it goes straight to Zoho (broker deal or expense). Tick “Always” to remember the name for next time.</div>' +
+  var h = '<div class="msg info">These lines need a decision. Check the suggestion, change it if needed, then tap OK. For a sale or a stock bill, tap <b>OK → link</b> to go straight to its Uploadify invoice or purchase, or <b>OK · not for Uploadify</b> if it goes straight to Zoho (broker deal or expense). <b>Maybe in Uploadify</b> lists invoices or purchases with the same name or amount: tap <b>Link this</b>. Tick “Always” to remember the name for next time.</div>' +
     '<button type="button" class="btn ghost sm" data-act="acceptAll" style="margin-bottom:10px">OK all ' + list.length + ' as suggested</button>';
   return noInvoiceSection() + h + list.slice(0, 80).map(reviewCard).join('') + (list.length > 80 ? '<div class="muted small">Showing 80 of ' + list.length + '. Sort these and the rest will show.</div>' : '');
 };
@@ -577,6 +577,7 @@ function reviewCard(r){
     '<div class="row"><div><label>Category</label>' + catSelect('c-' + r.id, r.category) + '</div><div><label>Type</label>' + typeSelect('t-' + r.id, r.category, r.type) + '</div></div>' +
     '<label>Who (customer / vendor / person)</label><input id="p-' + esc(r.id) + '" value="' + esc(r.party) + '">' +
     (k ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--ink);margin-top:10px"><input type="checkbox" id="a-' + esc(r.id) + '" style="width:auto"> Always do this for “' + esc(k) + '”</label>' : '') +
+    matchHtml(r, 'reviewMatch') +
     '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button type="button" class="btn ok" data-act="reviewOk" data-id="' + esc(r.id) + '">OK</button>' +
     '<button type="button" class="btn" data-act="reviewLink" data-id="' + esc(r.id) + '">OK → link to ' + (r.dir === 'in' ? 'invoice' : 'bill') + '</button>' +
     (r.uploadify && r.uploadify !== 'recorded' && r.uploadify !== 'bill_done' ? '<button type="button" class="btn ghost" data-act="reviewNoUpl" data-id="' + esc(r.id) + '">OK · not for Uploadify</button>' : '') +
@@ -713,6 +714,32 @@ function uplName(u){ return (u.party || 'No name') + (u.contact && u.contact !==
 function linkable(r){ return r.status !== 'void' && C.ZOHO_ONLY_TYPES.indexOf(r.type) < 0 && (r.dir === 'in' ? r.category === 'Sales' && r.type !== 'Platform payout' : r.category === 'Bills'); }
 function needsInvoice(r){ return linkable(r) && r.uploadify === 'to_record' && !piecesOf(r.id).length; }
 function docWord(r){ return r.dir === 'in' ? 'invoice' : 'purchase'; }
+/* Uploadify invoices (money in) or purchases (money out) that may be this bank line: same name and/or same amount. Best first, at most 3. */
+var MATCH_STOP = { wire: 1, from: 1, zelle: 1, payment: 1, online: 1, transfer: 1, deposit: 1, check: 1, jewelry: 1, jewelers: 1, jewels: 1, gems: 1, diamonds: 1, international: 1, group: 1, trading: 1, company: 1, corp: 1, inc: 1, llc: 1, ltd: 1, the: 1, and: 1 };
+function descHas(desc, name){ var d = ' ' + nm(desc) + ' ', w = nm(name).split(' ').filter(function(x){ return x.length >= 4 && !MATCH_STOP[x]; }); return w.length > 0 && d.indexOf(' ' + w[0] + ' ') >= 0; }
+function uplMatches(r){
+  if (!S.pay || !S.pay.ok || !(Number(r.amount) > 0)) return [];
+  var kind = docWord(r), amt = r2(r.amount), out = [];
+  S.pay.upl.forEach(function(u){
+    if ((u.kind || 'invoice') !== kind) return;
+    var avail = r2(u.due - waitingOn(u.uplId, r.id)); if (avail <= 0.004) return;
+    var name = (r.party && (sameParty(u.party, r.party) || sameParty(u.contact, r.party))) || descHas(r.description, u.party) || descHas(r.description, u.contact);
+    var exact = Math.abs(avail - amt) < 0.005 || Math.abs(r2(u.total) - amt) < 0.005;
+    if (!name && !exact) return;
+    var days = u.date && r.date ? Math.abs((new Date(r.date) - new Date(u.date)) / 86400000) : 999;
+    if (!name && days > 120) return;                      // amount alone: only if the dates are close
+    out.push({ u: u, avail: avail, name: name, exact: exact, score: (exact ? 3 : 0) + (name ? 2 : 0) - Math.min(days, 365) / 400 });
+  });
+  return out.sort(function(a, b){ return b.score - a.score; }).slice(0, 3);
+}
+function matchHtml(r, act){
+  var m = uplMatches(r); if (!m.length) return '';
+  return '<div class="small" style="margin-top:8px;padding:8px;border:1px dashed var(--line);border-radius:8px"><b>Maybe in Uploadify:</b>' + m.map(function(x){
+    var why = x.exact && x.name ? 'same name & amount' : x.exact ? 'same amount' : 'same name';
+    return '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-top:6px"><span>' + (x.name ? '★ ' : '') + '#' + esc(x.u.number) + ' · ' + esc(uplName(x.u)) + ' · ' + esc(x.u.date) + ' · owed ' + money(x.avail) + ' <span class="pill' + (x.exact && x.name ? ' s' : '') + '">' + why + '</span></span>' +
+      '<button type="button" class="btn sm" data-act="' + act + '" data-id="' + esc(r.id) + '" data-upl="' + esc(x.u.uplId) + '">Link this</button></div>';
+  }).join('') + '</div>';
+}
 function askedNote(r){ var m = String(r.notes || '').match(/(Asked Shivansh|Invoice asked of Claude|Purchase asked of Claude) (\d{4}-\d\d-\d\d)/g); return m ? m[m.length - 1] : ''; }
 var PST = { linked: ['To send', 'b'], sent: ['⏳ Claude adding', ''], 'in': ['In Uploadify', 's'], hand: ['Already in Uploadify', 's'], undo: ['⏳ Claude removing', 'b'] };
 function piecesBlock(r){                                 // the Uploadify part of a money-in card
@@ -744,6 +771,11 @@ function pvLinkForm(payId){
   var list = S.pay.upl.filter(function(u){ return (u.kind || 'invoice') === kind; }).map(function(u){ return { u: u, avail: r2(u.due - waitingOn(u.uplId, payId)), star: sameParty(u.party, r.party) || sameParty(u.contact, r.party) }; })
     .filter(function(x){ return x.avail > 0.004 || cur[x.u.uplId]; })
     .sort(function(a, b){ return (b.star - a.star) || (a.star ? (a.u.date < b.u.date ? -1 : 1) : (a.u.date < b.u.date ? 1 : -1)); });
+  if (PV.pre && PV.pre.split('|')[0] === payId && !Object.keys(cur).length) {   // tapped "Link this" on a suggestion
+    var px = list.filter(function(x){ return x.u.uplId === PV.pre.split('|')[1]; })[0];
+    if (px) { cur[px.u.uplId] = r2(Math.min(room, px.avail)); px.star = true; }
+  }
+  PV.pre = '';
   if (!Object.keys(cur).length) {                       // first link: an exact amount match wins; else the starred ones, oldest first
     var exact = function(xs){ var m = xs.filter(function(x){ return Math.abs(x.avail - room) < 0.005; }); return m.length === 1 ? m[0] : null; };
     var ex = exact(list.filter(function(x){ return x.star; })) || exact(list);
@@ -850,7 +882,7 @@ function noInvoiceSection(){                             // on Review: money in 
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button type="button" class="btn sm" data-act="pvLink" data-id="' + esc(r.id) + '">Link to Uploadify ' + w + '</button>' +
       '<button type="button" class="btn ghost sm" data-act="pvAsk" data-id="' + esc(r.id) + '">' + (r.dir === 'in' ? 'Ask Shivansh to make invoice' : 'Ask Shivansh to enter purchase') + '</button>' +
       '<button type="button" class="btn ghost sm" data-act="pvMake" data-id="' + esc(r.id) + '">Claude: make ' + (r.dir === 'in' ? 'invoice' : 'bill') + '</button>' +
-      '<button type="button" class="btn ghost sm" data-act="notUpl" data-id="' + esc(r.id) + '">Not for Uploadify</button></div></div>'; }).join('') +
+      '<button type="button" class="btn ghost sm" data-act="notUpl" data-id="' + esc(r.id) + '">Not for Uploadify</button></div>' + matchHtml(r, 'matchLink') + '</div>'; }).join('') +
     (list.length > 40 ? '<div class="small muted">Showing 40 of ' + list.length + '.</div>' : '') + '</div>';
 }
 function uplInvoicesView(){                              // Invoices & bills → Uploadify: each linked invoice with its payments
@@ -1955,6 +1987,17 @@ document.addEventListener('click', function(e){
   if (act === 'void') return voidIt(b);
   if (act === 'reviewOk') return reviewOk(id, b);
   if (act === 'reviewNoUpl') return notUplForm(id, true);
+  if (act === 'matchLink') { PV.pre = id + '|' + b.getAttribute('data-upl'); return pvLinkForm(id); }
+  if (act === 'reviewMatch') {                           // suggestion on a Review card: sort it as a sale / stock bill, then open the link with that one ticked
+    var mr = S.rows.filter(function(x){ return x.id === id; })[0], mc = $('c-' + id), mt = $('t-' + id), mp = $('p-' + id), mu = S.pay.upl.filter(function(u){ return u.uplId === b.getAttribute('data-upl'); })[0];
+    if (!mr || !mc) return;
+    var want = mr.dir === 'in' ? 'Sales' : 'Bills';
+    if (mc.value !== want || C.ZOHO_ONLY_TYPES.indexOf(mt ? mt.value : '') >= 0 || (mr.dir === 'in' && mt && mt.value === 'Platform payout')) {
+      mc.value = want; if (mt) mt.outerHTML = typeSelect('t-' + id, want, defType(want)); }
+    if (mp && !mp.value.trim() && mu) mp.value = mu.party || mu.contact || '';
+    PV.pre = id + '|' + b.getAttribute('data-upl');
+    return reviewOk(id, b, true);
+  }
   if (act === 'notUpl') return notUplForm(id, false);
   if (act === 'nuGo') return notUplGo(b);
   if (act === 'zoho') { F.zoho = b.getAttribute('data-v'); return render(); }
