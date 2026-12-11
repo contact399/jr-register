@@ -433,6 +433,10 @@ nav.tabs button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
 main{padding:0 12px calc(90px + env(safe-area-inset-bottom,0px));max-width:980px;margin:0 auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
 .card h2{font-size:15px;margin:0 0 8px}
+.findbar{position:sticky;top:0;z-index:5;display:flex;gap:8px;align-items:center;background:var(--bg,#fff);padding:6px 0 8px}
+.findbar input{flex:1}
+.findbar span{font-size:12px;color:var(--muted);white-space:nowrap}
+.fhide{display:none!important}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
 @media (max-width:560px){.row3{grid-template-columns:1fr 1fr}}
@@ -538,8 +542,32 @@ function renderTabs(){
     return '<button type="button" data-tab="' + t[0] + '"' + (S.tab === t[0] ? ' class="on" aria-current="page"' : '') + '>' + t[1] + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>';
   }).join('') + '<button type="button" onclick="window.open(\'https://app.jupiterrain.com/petty.html\', \'_blank\')">Petty cash ↗</button><button type="button" onclick="location.href=\'payroll.html\'">Payroll</button>';
 }
-function render(){ renderTabs(); var f = VIEWS[S.tab] || VIEWS.register; $('main').innerHTML = (S.tab !== 'import' && S.accounts.length ? upNag() : '') + f(); window.scrollTo(0, 0); after(); }
-function after(){ var fi = $('files'); if (fi) fi.addEventListener('change', function(){ readFiles(this.files); }); }
+var FIND = {}, FIND_OWN = /^(register|people|partners|import)$/;   // those tabs already have their own search box
+function render(){ renderTabs(); var f = VIEWS[S.tab] || VIEWS.register;
+  $('main').innerHTML = (FIND_OWN.test(S.tab) ? '' : '<div class="findbar"><input id="find-q" type="search" placeholder="Find on this tab: name, amount, invoice #…" value="' + esc(FIND[S.tab] || '') + '"><span id="find-n"></span></div>') +
+    (S.tab !== 'import' && S.accounts.length ? upNag() : '') + f(); window.scrollTo(0, 0); after(); }
+/* ---------- find bar: filters whatever the tab shows (lines, table rows, cards) ---------- */
+function findNorm(t){ return String(t || '').toLowerCase().replace(/[$,]/g, '').replace(/\s+/g, ' '); }
+function applyFind(){
+  var m = $('main'), inp = $('find-q'); if (!m || !inp) return;
+  var q = findNorm(inp.value).trim(), n = 0;
+  m.querySelectorAll('.fhide').forEach(function(el){ el.classList.remove('fhide'); });
+  if (!q) { $('find-n').textContent = ''; return; }
+  var words = q.split(' ');
+  function hit(el){ var t = findNorm(el.innerText); return words.every(function(w){ return t.indexOf(w) >= 0; }); }
+  m.querySelectorAll('.card').forEach(function(c){
+    if (c.querySelector('input:not(#find-q),select,textarea')) return;          // keep forms and editors visible
+    var units = c.querySelectorAll('.tx, tbody tr, table tr:not(:first-child)');
+    if (units.length) {
+      var any = 0; units.forEach(function(u){ if (hit(u)) { any++; } else u.classList.add('fhide'); });
+      n += any; if (!any) c.classList.add('fhide');
+    } else if (hit(c)) n++; else c.classList.add('fhide');
+  });
+  $('find-n').textContent = n ? n + ' found' : 'Nothing found';
+}
+document.addEventListener('input', function(e){ if (e.target && e.target.id === 'find-q') { FIND[S.tab] = e.target.value; applyFind(); } });
+document.addEventListener('keydown', function(e){ if (e.target && e.target.id === 'find-q' && e.key === 'Escape') { e.target.value = ''; FIND[S.tab] = ''; applyFind(); } });
+function after(){ applyFind(); var fi = $('files'); if (fi) fi.addEventListener('change', function(){ readFiles(this.files); }); }
 
 /* ---------- a transaction line ---------- */
 function pillFor(r){
