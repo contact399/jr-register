@@ -1478,6 +1478,7 @@ VIEWS.guide = function(){
     '<b>Buying stock from a supplier or at auction</b> → Uploadify purchase from the vendor, then Zoho bill.',
     '<b>Memo / consignment goods</b> → Uploadify purchase from the consignor, then Zoho bill when we keep or sell it.',
     '<b>Items we buy from Unvault to keep</b> → their own PO, billed separately: Uploadify items + purchase with the PO #, then Zoho bill.',
+    '<b>Someone pays a third party for us</b> (e.g. Kamlesh pays Ajay in India for his partnership share) → + Add → Paid for others → “They paid someone else for us”. Their invoice (or what they owe) is paid down, and the person they paid now holds it for us. No bank line.',
     '<b>Broker deals / buying for a client</b> → Zoho only. Money we pay out for them is <i>Paid for others</i> (Client Funds Held); our fee is a Zoho invoice.',
     '<b>Melt for Sonalore</b> → never Uploadify (it all goes in lots). A bill from Sonalore and an invoice to the refinery (Elemetal), both by lot #.',
     '<b>1stDibs / Shopify payouts</b> → Zoho, matched to the platform payout (the sale itself is already an Uploadify invoice).',
@@ -1694,8 +1695,9 @@ function addForm(kind, preset){
   ED = { kind: kind || 'cash', dir: preset.dir || 'in', loanType: preset.loanType || 'Lent money' };
   var k = ED.kind, h = '<h3>Add to the register</h3><div class="seg" style="margin-bottom:10px">' + [['cash','Rokar'],['loan','Loan'],['others','Paid for others'],['bank','Check / wire / other']].map(function(x){ return '<button type="button" data-act="kind" data-v="' + x[0] + '"' + (k === x[0] ? ' class="on"' : '') + '>' + x[1] + '</button>'; }).join('') + '</div>';
   if (k === 'others') {
-    ED.othersType = preset.otype && C.LOAN_DIR[preset.otype] ? preset.otype : preset.back ? 'Paid back to us' : 'Paid for them';
-    h += '<label>What happened</label><select id="f-otype">' + [['Received for them','We received money for them (we hold it)'],['Paid for them','We paid someone for them'],['Paid back to them','We paid their money back to them'],['Used for their purchase','They bought from us with the money we hold'],['Paid back to us','They paid us back']].map(function(t){ return '<option value="' + t[0] + '"' + (ED.othersType === t[0] ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select>' +
+    ED.othersType = preset.otype && (C.LOAN_DIR[preset.otype] || preset.otype === 'Paid someone for us') ? preset.otype : preset.back ? 'Paid back to us' : 'Paid for them';
+    h += '<label>What happened</label><select id="f-otype">' + [['Received for them','We received money for them (we hold it)'],['Paid for them','We paid someone for them'],['Paid back to them','We paid their money back to them'],['Used for their purchase','They bought from us with the money we hold'],['Paid back to us','They paid us back'],['Paid someone for us','They paid someone else for us (no money reaches us)']].map(function(t){ return '<option value="' + t[0] + '"' + (ED.othersType === t[0] ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select>' +
+      '<div id="f-via" style="display:none"><label>Who they paid (now holds it for us)</label><input id="f-to" list="others-people" value=""><label>What their payment covers</label><select id="f-for"><option value="invoice">Their invoice with us (goes to the Uploadify queue)</option><option value="owed">Money they owe us (loan / paid for them)</option></select></div>' +
       '<div class="small muted" id="f-ohint" style="margin-top:4px"></div>' +
       '<label>Who (person or company)</label><input id="f-party" list="others-people" value="' + esc(preset.party || '') + '"><datalist id="others-people">' + uniq(S.loans.filter(function(r){ return r.category === 'Paid for others'; }).map(function(r){ return r.party; })).map(function(p){ return '<option value="' + esc(p) + '">'; }).join('') + '</datalist>' +
       '<label>Paid from / into</label><select id="f-acct">' + acctOptions(preset.account || 'CH7081', function(a){ return a.key !== 'OFFSET'; }) + '</select>' +
@@ -1718,13 +1720,16 @@ function addForm(kind, preset){
     '<div id="f-hint"></div><button type="button" class="btn full" data-act="addSave">Save</button><button type="button" class="btn ghost full" data-act="close">Cancel</button>';
   openSheet(h); hint(); otypeHint();
 }
-var OHINT = { 'Received for them': 'Money came in that belongs to them. It is not your income; it shows as “we hold” on their ledger. Already holding money for them from before? Pick “Opening balance (no bank)” as the account.',
+var OHINT = { 'Paid someone for us': 'Example: Kamlesh pays Ajay in India for you. No money reaches your bank. Their side is paid (their invoice in Uploadify, or what they owe you), and the person they paid now holds that money for you. Two lines are made on the no-bank Offset account and cancel out.',
+  'Received for them': 'Money came in that belongs to them. It is not your income; it shows as “we hold” on their ledger. Already holding money for them from before? Pick “Opening balance (no bank)” as the account.',
   'Paid for them': 'You paid someone on their behalf. It is not your expense; it adds to what they owe you (bill them, or take it from money you hold). For an amount they already owed before, pick “Opening balance (no bank)”.',
   'Paid back to them': 'You returned their money to them.',
   'Used for their purchase': 'No money moves: the money you hold for them pays for something they bought from you. The sale goes to the Uploadify queue so you can link it to their invoice.',
   'Paid back to us': 'They repaid money you had paid for them.' };
 function otypeHint(){ var s = $('f-otype'), h = $('f-ohint'); if (!s || !h) return; ED.othersType = s.value; h.textContent = OHINT[s.value] || '';
-  var ac = $('f-acct'); if (ac) { ac.disabled = s.value === 'Used for their purchase'; if (ac.previousElementSibling) ac.previousElementSibling.style.opacity = ac.disabled ? .4 : 1; } }
+  var via = $('f-via'); if (via) via.style.display = s.value === 'Paid someone for us' ? '' : 'none';
+  var pl = $('f-party'); if (pl && pl.previousElementSibling) pl.previousElementSibling.textContent = s.value === 'Paid someone for us' ? 'Who paid (person or company)' : 'Who (person or company)';
+  var ac = $('f-acct'); if (ac) { ac.disabled = s.value === 'Used for their purchase' || s.value === 'Paid someone for us'; if (ac.previousElementSibling) ac.previousElementSibling.style.opacity = ac.disabled ? .4 : 1; } }
 document.addEventListener('change', function(e){ if (e.target && e.target.id === 'f-otype') otypeHint(); });
 /* Name box with suggestions: as you type it lists matching names (register + Requests customers).
    If nothing matches, "+ Add" saves a new customer to Requests (money in) or just uses the new vendor name (money out). */
@@ -1796,14 +1801,23 @@ function addSave(btn){
   var e = { date: date, amount: amt, party: party.trim(), notes: notes.trim(), source: 'manual' };
   var extra = null;
   if (ED.kind === 'others') { if (!e.party) return toast('Who was it for?', 1); ED.othersType = ($('f-otype') || {}).value || ED.othersType; e.category = 'Paid for others'; e.type = ED.othersType; e.dir = C.LOAN_DIR[ED.othersType]; e.account = $('f-acct').value; e.uploadify = '';
-    if (e.type === 'Used for their purchase') {   // no money moves: their held money pays our invoice. Two lines on the Offset account that cancel out.
+    if (e.type === 'Paid someone for us') {          // no money reaches us: payer settles with us, receiver now holds it for us
+      var to = (($('f-to') || {}).value || '').trim(), cov = ($('f-for') || {}).value || 'invoice';
+      if (!to) return toast('Who did they pay?', 1);
+      if (to.toLowerCase() === e.party.toLowerCase()) return toast('Payer and receiver are the same person', 1);
+      var why = e.notes ? ' · ' + e.notes : '';
+      extra = cov === 'invoice'
+        ? { date: e.date, account: 'OFFSET', dir: 'in', amount: amt, category: 'Sales', type: 'Sales receipt', party: e.party, notes: ('Paid to ' + to + ' for us' + why).slice(0, 400), uploadify: 'to_record', source: 'manual' }
+        : { date: e.date, account: 'OFFSET', dir: 'in', amount: amt, category: 'Paid for others', type: 'Paid back to us', party: e.party, notes: ('Paid to ' + to + ' for us' + why).slice(0, 400), uploadify: '', source: 'manual' };
+      e = { date: e.date, account: 'OFFSET', dir: 'out', amount: amt, category: 'Paid for others', type: 'Paid for them', party: to, notes: ('Holding for us · from ' + e.party + why).slice(0, 400), uploadify: '', source: 'manual' };
+    } else if (e.type === 'Used for their purchase') {   // no money moves: their held money pays our invoice. Two lines on the Offset account that cancel out.
       e.account = 'OFFSET';
       extra = { date: e.date, account: 'OFFSET', dir: 'in', amount: amt, category: 'Sales', type: 'Sales receipt', party: e.party, notes: ('Paid with their money we hold' + (e.notes ? ' · ' + e.notes : '')).slice(0, 400), uploadify: 'to_record', source: 'manual' };
     } }
   else if (ED.kind === 'loan') { if (!e.party) return toast('Whose loan is it?', 1); e.category = 'Loans'; e.type = ED.loanType; e.dir = C.LOAN_DIR[ED.loanType]; e.account = $('f-acct').value; e.uploadify = ''; }
   else { e.dir = ED.dir; e.category = $('f-cat').value; e.type = $('f-type').value; e.account = ED.kind === 'cash' ? 'CASH' : $('f-acct').value; if ($('f-ref')) e.ref = $('f-ref').value.trim(); if (!e.category) return toast('Pick a category', 1); }
   btn.disabled = true; btn.textContent = 'Saving…';
-  call('add', extra ? [e, extra] : [e]).then(function(r){ upsert(r); bumpBal(r); closeSheet(); toast(extra ? 'Saved. The sale is in the Uploadify queue: link it to their invoice.' : 'Saved'); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; btn.textContent = 'Save'; });
+  call('add', extra ? [e, extra] : [e]).then(function(r){ upsert(r); bumpBal(r); closeSheet(); toast(extra ? (extra.uploadify === 'to_record' ? 'Saved. The payment is in the Uploadify queue: link it to their invoice.' : 'Saved both sides.') : 'Saved'); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; btn.textContent = 'Save'; });
 }
 function bumpBal(list, sign){ (list || []).forEach(function(r){ if (!r || r.status === 'void') return; S.balances[r.account] = Math.round(((S.balances[r.account] || 0) + (sign || 1) * signed(r)) * 100) / 100; }); }
 function countForm(){
