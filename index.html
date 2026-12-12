@@ -502,6 +502,7 @@ tr.tot td{font-weight:800;border-top:2px solid var(--ink)}
 .nvt{width:100%;border-collapse:collapse}.nvt td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}.nvt{table-layout:fixed}.nvt td:first-child{width:92px}.nvt td:nth-child(2){overflow-wrap:anywhere}.nvt td:nth-child(3),.nvt td:nth-child(4){width:118px}.nvt .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 @media(max-width:600px){table.nvt{table-layout:auto;font-size:13px}table.nvt td:first-child{width:auto;white-space:nowrap}table.nvt td:nth-child(2){white-space:normal}table.nvt td:nth-child(3),table.nvt td:nth-child(4){width:auto}table.nvt td{padding:7px 3px}}
 .nvtwo{scroll-margin-top:110px}
+.nvles{border-top:1px solid var(--line)}.nvle{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;padding:10px 2px;border-bottom:1px solid var(--line)}.nvle .small{overflow-wrap:anywhere}.nvn{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600}.nvn .small{font-weight:400}
 .nvsum{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px;padding:10px;border-radius:10px;background:var(--gold-soft);font-size:14px}
 .nvchk{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:15px;color:var(--ink)}.nvchk input{width:auto;min-height:0}
 </style>
@@ -2124,12 +2125,12 @@ function nvLedgerView(){
   var right = '';
   if (x) {
     var run = 0, regRows = x.reg.slice().sort(function(a, b){ return a.date < b.date ? -1 : 1; }).map(function(r){ var v = ppSign(r); run += v;
-      return '<tr><td class="small muted">' + esc(r.date) + '</td><td>' + esc(r.type) + '<div class="small muted">' + esc([short(r.account), r.ref, String(r.notes || '').replace(/^Zoho: (Recorded|Not yet)( · )?/, '')].filter(Boolean).join(' · ')) + '</div></td><td class="num">' + money(v, 1) + '</td><td class="num"><b>' + money(run) + '</b></td></tr>'; }).join('');
+      return '<div class="nvle"><div><b>' + esc(r.type) + '</b><div class="small muted">' + esc([r.date, short(r.account), r.ref, String(r.notes || '').replace(/^Zoho: (Recorded|Not yet)( · )?/, '')].filter(Boolean).join(' · ')) + '</div></div><div class="nvn">' + money(v, 1) + '<div class="small muted">bal ' + money(run) + '</div></div></div>'; }).join('');
     var upl = x.upl.map(function(u){ var v = (u.kind === 'purchase' ? -1 : 1) * Number(u.due);
-      return '<tr><td class="small muted">' + esc(u.date) + '</td><td>Uploadify ' + (u.kind === 'purchase' ? 'purchase' : 'invoice') + ' #' + esc(u.number) + '<div class="small muted">total ' + money(u.total) + ' · paid ' + money(u.paid) + '</div></td><td class="num">' + money(v, 1) + '</td><td></td></tr>'; }).join('');
+      return '<div class="nvle"><div><b>Uploadify ' + (u.kind === 'purchase' ? 'purchase' : 'invoice') + ' #' + esc(u.number) + '</b><div class="small muted">' + esc(u.date) + ' · total ' + money(u.total) + ' · paid ' + money(u.paid) + '</div></div><div class="nvn">' + money(v, 1) + '<div class="small muted">' + (u.kind === 'purchase' ? 'you owe' : 'due') + '</div></div></div>'; }).join('');
     right = '<h2 style="font-size:22px;margin:0">' + esc(x.name) + '</h2><div class="' + (x.total >= 0 ? 'in' : 'out') + '" style="font-weight:600;margin:4px 0 10px">' + (Math.abs(x.total) < 0.005 ? 'Settled' : x.total > 0 ? 'Owes you / holds for you ' + money(x.total) : 'You owe / hold for them ' + money(-x.total)) + '</div>' +
-      (regRows ? '<h3 class="nvh">Register</h3><div style="overflow-x:auto"><table class="nvt"><tbody>' + regRows + '</tbody></table></div>' : '') +
-      (upl ? '<h3 class="nvh">Open in Uploadify · as of ' + esc(S.pay.refreshed || '—') + '</h3><div style="overflow-x:auto"><table class="nvt"><tbody>' + upl + '</tbody></table></div>' : '') +
+      (regRows ? '<h3 class="nvh">Register</h3><div class="nvles">' + regRows + '</div>' : '') +
+      (upl ? '<h3 class="nvh">Open in Uploadify · as of ' + esc(S.pay.refreshed || '—') + '</h3><div class="nvles">' + upl + '</div>' : '') +
       (x.extra ? '<div class="small muted" style="margin-top:6px">Adjustment from the People tab: ' + money(x.extra, 1) + '</div>' : '') +
       '<div class="nvsum"><span>Register ' + money(x.regNet) + '</span><span>Uploadify ' + money(x.uplNet) + '</span>' + (x.extra ? '<span>Adjustment ' + money(x.extra) + '</span>' : '') + '<b>Total ' + money(x.total) + '</b></div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn" data-act="add" data-kind="others" data-party="' + esc(x.name) + '">+ Money entry</button><button type="button" class="btn ghost" data-act="add" data-kind="loan" data-party="' + esc(x.name) + '">+ Loan entry</button></div>';
