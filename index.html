@@ -496,10 +496,12 @@ tr.tot td{font-weight:800;border-top:2px solid var(--ink)}
 .nvr:last-child{border-bottom:0}.nvr .d{font-size:12px;color:var(--muted)}.nvr .w{font-weight:600}.nvr .a{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
 @media(max-width:600px){.nvr{grid-template-columns:minmax(0,1fr) auto}.nvr .d{grid-column:1/-1}}
 .nvck{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}.nvck:last-child{border-bottom:0}.nvck i{width:10px;height:10px;border-radius:50%;flex:none}.nvck span{flex:1}
-.nvtwo{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:22px}@media(max-width:800px){.nvtwo{grid-template-columns:1fr}}
+.nvtwo{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:22px}@media(max-width:800px){.nvtwo{grid-template-columns:1fr}.nvtwo>div:last-child{order:-1}}
 .nvpl{border-top:1px solid var(--line)}.nvpl button{display:flex;justify-content:space-between;gap:8px;width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;padding:10px 6px;text-align:left;cursor:pointer;color:var(--ink);font:inherit}
 .nvpl button.on{background:var(--gold-soft);box-shadow:inset 3px 0 0 var(--gold);font-weight:600}
 .nvt{width:100%;border-collapse:collapse}.nvt td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}.nvt{table-layout:fixed}.nvt td:first-child{width:92px}.nvt td:nth-child(2){overflow-wrap:anywhere}.nvt td:nth-child(3),.nvt td:nth-child(4){width:118px}.nvt .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:600px){table.nvt{table-layout:auto;font-size:13px}table.nvt td:first-child{width:auto;white-space:nowrap}table.nvt td:nth-child(2){white-space:normal}table.nvt td:nth-child(3),table.nvt td:nth-child(4){width:auto}table.nvt td{padding:7px 3px}}
+.nvtwo{scroll-margin-top:110px}
 .nvsum{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px;padding:10px;border-radius:10px;background:var(--gold-soft);font-size:14px}
 .nvchk{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:15px;color:var(--ink)}.nvchk input{width:auto;min-height:0}
 </style>
@@ -2029,7 +2031,7 @@ function nvWeekChecks(){
     { ok: true, t: mism ? mism + ' people have both Uploadify invoices and register entries · Claude checks they agree monthly' : 'Ledger check with Uploadify: nothing to compare', go: 'ledgers' }
   ];
 }
-function nvLedgers(){ return (S.people && S.pay) ? ppBuild().filter(function(x){ return x.status !== 'closed' || Math.abs(x.total) >= 0.005; }) : []; }
+function nvLedgers(){ return (S.people && S.pay) ? ppBuild().filter(function(x){ return !/^(no name|—|-)?$/i.test(String(x.name || '').trim()) && (x.status !== 'closed' || Math.abs(x.total) >= 0.005); }) : []; }  // nameless old Uploadify docs were written off
 function nvDeals(){
   var by = {};
   S.rows.forEach(function(r){ if (r.status === 'void' || r.type !== 'Broker deal') return;
@@ -2153,8 +2155,8 @@ document.addEventListener('click', function(e){
   var a = b.getAttribute('data-nv');
   if (a === 'sub') { NV.v = b.getAttribute('data-v'); if (b.hasAttribute('data-f')) NV.f = b.getAttribute('data-f'); else if (NV.v !== 'lines') NV.f = ''; NV.q = ''; NV.lim = 150; render(); return; }
   if (a === 'more') { NV.lim += 300; render(); return; }
-  if (a === 'person') { NV.person = b.getAttribute('data-p'); render(); return; }
-  if (a === 'deal') { NV.deal = b.getAttribute('data-d'); render(); return; }
+  if (a === 'person' || a === 'deal') { if (a === 'person') NV.person = b.getAttribute('data-p'); else NV.deal = b.getAttribute('data-d'); render();
+    if (innerWidth <= 800) { var t = document.querySelector('.nvtwo'); if (t) t.scrollIntoView({ block: 'start' }); } return; }
   var r = S.rows.filter(function(x){ return x.id === b.getAttribute('data-id'); })[0]; if (!r) return;
   if (a === 'line') { NV.pk = null; NV.line = r.id; openSheet(nvPanel(r)); return; }
   if (a === 'save') nvSave(b, r);
