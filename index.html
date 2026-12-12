@@ -2117,11 +2117,11 @@ function nvSave(b, r){
 }
 function nvLedgerView(){
   if (!S.people || !S.pay.ok) return '<div class="loading">Loading ledgers…</div>';
-  var all = nvLedgers(), list = nvFind(all, function(x){ return [x.name, x.keys.join(' '), x.total].concat(x.reg.map(function(r){ return [r.date, r.amount, r.type, r.party, r.description, r.notes, r.ref].join(' '); }), x.upl.map(function(u){ return [u.number, u.party, u.contact, u.due, u.total].join(' '); })).join(' '); }).sort(function(a, b){ return Math.abs(b.total) - Math.abs(a.total); });
+  var all = nvLedgers(), list = nvFind(all, function(x){ return [x.name, x.keys.join(' '), x.total].concat(x.reg.map(function(r){ return [r.date, r.amount, r.type, r.party, r.description, r.notes, r.ref].join(' '); }), x.upl.map(function(u){ return [u.number, u.party, u.contact, u.due, u.total].join(' '); })).join(' '); }).sort(function(a, b){ return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }); });
   var owed = 0, owe = 0; all.forEach(function(x){ if (x.status === 'internal') return; if (x.total > 0) owed += x.total; else owe -= x.total; });
   if (!NV.person || !list.some(function(x){ return x.name === NV.person; })) NV.person = (list[0] || {}).name || '';
   var x = all.filter(function(y){ return y.name === NV.person; })[0];
-  var left = '<div class="nvpl">' + list.map(function(y){ return '<button type="button" data-nv="person" data-p="' + esc(y.name) + '"' + (y.name === NV.person ? ' class="on"' : '') + '><span>' + esc(y.name) + (y.status === 'internal' ? ' <span class="small muted">internal</span>' : '') + '</span><span class="' + (y.total >= 0 ? 'in' : 'out') + '">' + money(y.total) + '</span></button>'; }).join('') + '</div>';
+  var left = '<label for="nv-ps">Person · ' + list.length + (NV.q ? ' found' : '') + '</label><select id="nv-ps" data-nv-chg="person" style="margin-bottom:14px">' + (list.length ? list.map(function(y){ return '<option value="' + esc(y.name) + '"' + (y.name === NV.person ? ' selected' : '') + '>' + esc(y.name) + ' · ' + (Math.abs(y.total) < 0.005 ? 'settled' : money(y.total)) + (y.status === 'internal' ? ' · internal' : '') + '</option>'; }).join('') : '<option value="">Nothing found</option>') + '</select>';
   var right = '';
   if (x) {
     var run = 0, regRows = x.reg.slice().sort(function(a, b){ return a.date < b.date ? -1 : 1; }).map(function(r){ var v = ppSign(r); run += v;
@@ -2137,7 +2137,7 @@ function nvLedgerView(){
   }
   return '<div class="stats"><div class="stat"><div class="l">Owed to you / held for you</div><div class="n in">' + money(owed) + '</div></div><div class="stat"><div class="l">You owe / hold for others</div><div class="n out">' + money(owe) + '</div></div></div>' +
     '<div class="small muted" style="margin-bottom:8px">Internal India/USA accounts are not in these totals.</div>' +
-    '<div class="nvtwo">' + left + '<div>' + (right || '<div class="small muted">No one yet.</div>') + '</div></div>';
+    left + '<div>' + (right || '<div class="small muted">' + (NV.q ? 'Nothing found for “' + esc(NV.q) + '”.' : 'No one yet.') + '</div>') + '</div>';
 }
 function nvDealView(){
   var all = nvDeals(), list = nvFind(all, function(d){ return d.name + ' ' + d.got + ' ' + d.paid + ' ' + d.rows.map(function(r){ return r.party; }).join(' '); });
@@ -2163,6 +2163,7 @@ document.addEventListener('click', function(e){
   if (a === 'save') nvSave(b, r);
 });
 document.addEventListener('change', function(e){
+  if (e.target.getAttribute('data-nv-chg') === 'person') { NV.person = e.target.value; render(); return; }
   if (e.target.getAttribute('data-nv-chg') !== 'cat') return;
   var r = S.rows.filter(function(x){ return x.id === NV.line; })[0]; if (!r) return;
   NV.pk = e.target.value; var box = document.querySelector('#sheet .box'); if (box) box.innerHTML = nvPanel(r);
