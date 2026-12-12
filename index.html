@@ -485,6 +485,23 @@ tr.tot td{font-weight:800;border-top:2px solid var(--ink)}
 .drop{border:2px dashed var(--line);border-radius:12px;padding:18px;text-align:center}
 .hidden{display:none}
 .loading{padding:40px 0;text-align:center;color:var(--muted)}
+
+.nvnav{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px}
+.nvnav button{flex:none;border:1px solid var(--line);background:var(--card);border-radius:99px;padding:6px 14px;font-weight:600;min-height:38px;cursor:pointer;color:var(--ink)}
+.nvnav button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.nvq{margin:0 0 10px}
+.nvh{font-size:14px;color:var(--muted);font-weight:500;margin:16px 0 6px}
+.nvlist{padding:0 12px}
+.nvr{display:grid;grid-template-columns:86px minmax(0,1fr) auto;gap:2px 12px;align-items:center;width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid var(--line);padding:11px 2px;cursor:pointer;color:var(--ink);font:inherit}
+.nvr:last-child{border-bottom:0}.nvr .d{font-size:12px;color:var(--muted)}.nvr .w{font-weight:600}.nvr .a{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:600px){.nvr{grid-template-columns:minmax(0,1fr) auto}.nvr .d{grid-column:1/-1}}
+.nvck{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}.nvck:last-child{border-bottom:0}.nvck i{width:10px;height:10px;border-radius:50%;flex:none}.nvck span{flex:1}
+.nvtwo{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:22px}@media(max-width:800px){.nvtwo{grid-template-columns:1fr}}
+.nvpl{border-top:1px solid var(--line)}.nvpl button{display:flex;justify-content:space-between;gap:8px;width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;padding:10px 6px;text-align:left;cursor:pointer;color:var(--ink);font:inherit}
+.nvpl button.on{background:var(--gold-soft);box-shadow:inset 3px 0 0 var(--gold);font-weight:600}
+.nvt{width:100%;border-collapse:collapse}.nvt td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}.nvt{table-layout:fixed}.nvt td:first-child{width:92px}.nvt td:nth-child(2){overflow-wrap:anywhere}.nvt td:nth-child(3),.nvt td:nth-child(4){width:118px}.nvt .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.nvsum{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px;padding:10px;border-radius:10px;background:var(--gold-soft);font-size:14px}
+.nvchk{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:15px;color:var(--ink)}.nvchk input{width:auto;min-height:0}
 </style>
 </head>
 <body>
@@ -535,14 +552,14 @@ function load(year){
 $('year').addEventListener('change', function(){ load(this.value); });
 
 /* ---------- tabs ---------- */
-var TABS = [['week','This week'],['review','Review'],['register','Register'],['uploadify','Uploadify'],['zoho','Zoho'],['docs','Invoices & bills'],['cash','Rokar'],['people','People'],['partners','Partnerships'],['loans','Loans & owed'],['import','Import'],['reports','Reports'],['guide','Guide'],['accounts','Accounts']];
+var TABS = [['simple','✦ New view'],['week','This week'],['review','Review'],['register','Register'],['uploadify','Uploadify'],['zoho','Zoho'],['docs','Invoices & bills'],['cash','Rokar'],['people','People'],['partners','Partnerships'],['loans','Loans & owed'],['import','Import'],['reports','Reports'],['guide','Guide'],['accounts','Accounts']];
 function renderTabs(){
   $('tabs').innerHTML = TABS.map(function(t){
     var n = t[0] === 'week' ? weekChecks().filter(function(c){ return c.st === 'bad'; }).length : t[0] === 'review' ? S.counts.review : t[0] === 'uploadify' ? S.counts.uploadify : t[0] === 'zoho' ? zohoReady().length : 0;
     return '<button type="button" data-tab="' + t[0] + '"' + (S.tab === t[0] ? ' class="on" aria-current="page"' : '') + '>' + t[1] + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>';
   }).join('') + '<button type="button" onclick="window.open(\'https://app.jupiterrain.com/petty.html\', \'_blank\')">Petty cash ↗</button><button type="button" onclick="location.href=\'payroll.html\'">Payroll</button>';
 }
-var FIND = {}, FIND_OWN = /^(register|people|partners|import)$/;   // those tabs already have their own search box
+var FIND = {}, FIND_OWN = /^(register|people|partners|import|simple)$/;   // those tabs already have their own search box
 function render(){ renderTabs(); var f = VIEWS[S.tab] || VIEWS.register;
   $('main').innerHTML = (FIND_OWN.test(S.tab) ? '' : '<div class="findbar"><input id="find-q" type="search" placeholder="Find on this tab: name, amount, invoice #…" value="' + esc(FIND[S.tab] || '') + '"><span id="find-n"></span></div>') +
     (S.tab !== 'import' && S.accounts.length ? upNag() : '') + f(); window.scrollTo(0, 0); after(); }
@@ -730,7 +747,7 @@ VIEWS.uploadify = function(){
 /* ---------- Uploadify invoices: link money-in lines to Uploadify invoices (split any way), send to Claude, undo (backend file zzRegPay) ---------- */
 S.pay = { upl: [], allocs: [], refreshed: '', ok: false };
 var PV = { id: '', q: '' };
-function loadPay(){ return call('payBoot').then(function(r){ setPay(r); if (/^(uploadify|review|docs|week|people)$/.test(S.tab)) render(); }).catch(function(e){ S.pay.err = (e && e.message) || 'error'; if (/^(uploadify|people)$/.test(S.tab)) render(); }); }
+function loadPay(){ return call('payBoot').then(function(r){ setPay(r); if (/^(uploadify|review|docs|week|people|simple)$/.test(S.tab)) render(); }).catch(function(e){ S.pay.err = (e && e.message) || 'error'; if (/^(uploadify|people)$/.test(S.tab)) render(); }); }
 function setPay(r){ if (!r || !r.upl) return; S.pay = { upl: r.upl, allocs: r.allocs || [], refreshed: r.refreshed || '', refreshAsked: r.refreshAsked || '', ok: true }; }
 function payMethod(k){ var a = acct(k); return a.kind === 'cash' ? 'Cash' : (a.bank || a.name || k); }
 function uplOf(id){ for (var i = 0; i < S.pay.upl.length; i++) if (S.pay.upl[i].uplId === String(id)) return S.pay.upl[i]; return null; }
@@ -1136,7 +1153,7 @@ var OTAG = { 'Paid back to us': 'paid back to us', 'Received for them': 'receive
  * Balance = Uploadify (open invoices − open purchases) + register (loans, money held, paid for others) + extra.
  * + means they owe us, − means we owe them. Names are matched through the People tab's aliases. */
 var PP = { q: '', f: 'all', open: '', edit: '' };
-function loadPeople(){ return call('peopleBoot').then(function(r){ S.people = (r && r.people) || []; if (S.tab === 'people') render(); }).catch(function(){ S.people = S.people || []; }); }
+function loadPeople(){ return call('peopleBoot').then(function(r){ S.people = (r && r.people) || []; if (S.tab === 'people' || S.tab === 'simple') render(); }).catch(function(){ S.people = S.people || []; }); }
 function ppNm(s){ return String(s || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').replace(/\b(inc|llc|ltd|limited|co|corp|the|gmbh|sa|pvt|private)\b/g, ' ').replace(/\s+/g, ' ').trim(); }
 function ppSign(r){   // + they owe us / − we owe them, for one register line
   var a = Number(r.amount) || 0;
@@ -1970,6 +1987,187 @@ function csvOf(rows){
   return [head].concat(rows.map(function(r){ return [r.date, r.date.slice(0,7), aname(r.account), r.dir === 'in' ? 'In' : 'Out', Number(r.amount).toFixed(2), signed(r).toFixed(2), r.category, r.type, r.party, r.description, r.notes, r.ref, r.uploadify]; }))
     .map(function(l){ return l.map(q).join(','); }).join('\r\n');
 }
+/* ---------- ✦ New view: simple register (This week · Lines · Ledgers · Zoho deals · Rokar) ----------
+ * Same data and same server actions as the other tabs. Lines get one category; people lines land in their ledger;
+ * Uploadify is done by hand (the ledger reads Uploadify's open invoices, it never writes them); broker deals go to Zoho.
+ * Commands on a line: "S: …" task for Shivansh · "Z: …" Claude posts it to Zoho · "C: …" waits for Claude (in chat). */
+var NV = { v: 'week', q: '', person: '', deal: '', lim: 150 };
+var NV_CATS = [
+  ['sale', 'Sale (goods · Uploadify by hand)', 'in'], ['buy', 'Purchase (goods · Uploadify by hand)', 'out'],
+  ['deal', 'Zoho deal (broker)', ''], ['person', 'Person ledger (loan, money held, paid for them)', ''],
+  ['exp', 'Expense', 'out'], ['tax', 'Tax', 'out'], ['trf', 'Transfer between own accounts', ''],
+  ['own', 'Owner / personal', ''], ['card', 'Credit card payment', 'out'], ['oth', 'Other income / refund', 'in']
+];
+var NV_MAP = { sale: 'Sales', buy: 'Bills', exp: 'Expenses', tax: 'Taxes', trf: 'Transfers', own: 'Owner / personal', card: 'Credit card payments', oth: 'Other income / refunds' };
+var NV_PTYPES = [ // what happened → [category, type]; filtered by the line's direction
+  ['Lent money', 'Loans', 'Lent money'], ['They repaid a loan', 'Loans', 'Repayment received'], ['We borrowed', 'Loans', 'Borrowed'], ['We repaid a loan', 'Loans', 'We repaid'],
+  ['Paid for them', 'Paid for others', 'Paid for them'], ['They paid us back', 'Paid for others', 'Paid back to us'],
+  ['Received money for them (we hold it)', 'Paid for others', 'Received for them'], ['Paid back to them', 'Paid for others', 'Paid back to them']
+];
+function nvKey(r){
+  if (!r.category) return '';
+  if (r.type === 'Broker deal') return 'deal';
+  if (r.category === 'Loans' || r.category === 'Paid for others') return 'person';
+  if (r.category === 'Sales') return 'sale'; if (r.category === 'Bills') return 'buy';
+  for (var k in NV_MAP) if (NV_MAP[k] === r.category) return k;
+  return 'other';
+}
+function nvTodo(r){ return r.status !== 'void' && (!r.category || r.review === '1'); }
+function nvClaude(r){ return /\[For Claude\]/.test(r.notes || ''); }
+function nvUplHand(r){ return r.status !== 'void' && C.needsUploadify(r.category, r.type) && r.uploadify === 'to_record' && r.date >= '2026-10-01'; }
+function nvWeekChecks(){
+  var rows = S.rows.filter(function(r){ return r.status !== 'void'; });
+  var todo = rows.filter(nvTodo).length, cl = rows.filter(nvClaude).length, upl = rows.filter(nvUplHand).length;
+  var counts = rows.filter(function(r){ return r.account === 'CASH' && r.type === 'Cash count'; }).map(function(r){ return r.date; }).sort();
+  var last = counts[counts.length - 1] || '', wk = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
+  var mism = nvLedgers().filter(function(x){ return x.upl.length && x.reg.length; }).length;
+  return [
+    { ok: !todo, t: todo ? todo + ' line(s) to sort' : 'All lines sorted', go: 'lines' },
+    { ok: last >= wk, t: last ? 'Rokar last counted ' + last : 'Count the Rokar', go: 'cash' },
+    { ok: !cl, t: cl ? cl + ' line(s) waiting for Claude (tell Claude in chat: “check the register”)' : 'Nothing waiting for Claude', go: 'lines', f: 'claude' },
+    { ok: !upl, t: upl ? upl + ' sale/purchase line(s) since Oct 1 not marked done in Uploadify' : 'Uploadify: all marked done', go: 'lines', f: 'upl' },
+    { ok: true, t: mism ? mism + ' people have both Uploadify invoices and register entries · Claude checks they agree monthly' : 'Ledger check with Uploadify: nothing to compare', go: 'ledgers' }
+  ];
+}
+function nvLedgers(){ return (S.people && S.pay) ? ppBuild().filter(function(x){ return x.status !== 'closed' || Math.abs(x.total) >= 0.005; }) : []; }
+function nvDeals(){
+  var by = {};
+  S.rows.forEach(function(r){ if (r.status === 'void' || r.type !== 'Broker deal') return;
+    var k = (r.ref || '').trim() || (r.party || 'Unnamed deal');
+    var d = by[k] = by[k] || { name: k, got: 0, paid: 0, rows: [], zoho: 0 };
+    if (r.dir === 'in') d.got += Number(r.amount); else d.paid += Number(r.amount);
+    if (C.zohoStatus(r.notes) === 'recorded') d.zoho++;
+    d.rows.push(r); });
+  return Object.keys(by).map(function(k){ var d = by[k]; d.comm = r2(d.got - d.paid); d.open = !d.got || !d.paid || d.zoho < d.rows.length; return d; })
+    .sort(function(a, b){ return (b.open - a.open) || (a.name < b.name ? -1 : 1); });
+}
+function nvRow(r){
+  var k = nvKey(r), lbl = !r.category || r.review === '1' ? '<span class="pill r">to sort</span>' :
+    '<span class="pill' + (k === 'deal' ? ' b' : k === 'sale' ? ' s' : '') + '">' + esc(k === 'deal' ? 'Deal · ' + ((r.ref || '').trim() || r.party || '') : k === 'person' ? (r.party || '?') + ' · ' + r.type : r.category + (r.type ? ' · ' + r.type : '')) + '</span>';
+  var extra = (nvUplHand(r) ? ' <span class="pill r">Uploadify by hand</span>' : '') + (nvClaude(r) ? ' <span class="pill r">for Claude</span>' : '') + (/Shivansh/.test(r.notes || '') ? ' <span class="pill">→ Shivansh</span>' : '');
+  return '<button type="button" class="nvr" data-nv="line" data-id="' + esc(r.id) + '"><span class="d">' + esc(r.date) + '</span><span><span class="w">' + esc(r.party || r.description || '—') + '</span><br><span class="small muted">' + esc(short(r.account)) + ' · </span>' + lbl + extra + '</span><span class="a ' + r.dir + '">' + money(signed(r), 1) + '</span></button>';
+}
+function nvFind(list, fields){ var q = NV.q.toLowerCase().replace(/[$,]/g, '').trim(); if (!q) return list; var w = q.split(/\s+/);
+  return list.filter(function(r){ var t = fields(r).toLowerCase().replace(/[$,]/g, ''); return w.every(function(x){ return t.indexOf(x) >= 0; }); }); }
+VIEWS.simple = function(){
+  if (!S.people) loadPeople();
+  var subs = [['week', 'This week'], ['lines', 'Lines'], ['ledgers', 'Ledgers'], ['deals', 'Zoho deals'], ['cash', 'Rokar']];
+  var todo = S.rows.filter(nvTodo).length;
+  var head = '<div class="nvnav">' + subs.map(function(s){ return '<button type="button" data-nv="sub" data-v="' + s[0] + '"' + (NV.v === s[0] ? ' class="on"' : '') + '>' + s[1] + (s[0] === 'lines' && todo ? ' <span class="badge">' + todo + '</span>' : '') + '</button>'; }).join('') + '</div>';
+  var find = NV.v === 'lines' || NV.v === 'ledgers' || NV.v === 'deals' ? '<input class="nvq" id="nv-q" type="search" placeholder="Find: name, amount, deal…" value="' + esc(NV.q) + '">' : '';
+  return '<div class="nv">' + head + find + ({ week: nvWeek, lines: nvLines, ledgers: nvLedgerView, deals: nvDealView, cash: function(){ return VIEWS.cash(); } })[NV.v]() + '</div>';
+};
+function nvWeek(){
+  return '<div class="card">' + nvWeekChecks().map(function(c){ return '<div class="nvck"><i style="background:' + (c.ok ? 'var(--ok,#1a7f4b)' : 'var(--gold)') + '"></i><span>' + esc(c.t) + '</span>' + (c.ok && c.go !== 'ledgers' ? '' : '<button type="button" class="btn ghost sm" data-nv="sub" data-v="' + c.go + '"' + (c.f ? ' data-f="' + c.f + '"' : '') + '>Open</button>') + '</div>'; }).join('') + '</div>' +
+    '<div class="small muted">Commands on a line: <b>S:</b> task for Shivansh · <b>Z:</b> Claude posts it to Zoho · <b>C:</b> waits for Claude. Anything complicated: tell Claude in chat in plain words.</div>';
+}
+function nvLines(){
+  var f = NV.f || '', base = S.rows.filter(function(r){ return r.status !== 'void' && (f === 'claude' ? nvClaude(r) : f === 'upl' ? nvUplHand(r) : true); });
+  var list = nvFind(base, function(r){ return [r.party, r.description, r.amount, r.ref, r.category, r.type, short(r.account), r.date, r.notes].join(' '); })
+    .sort(function(a, b){ return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+  var todo = list.filter(nvTodo), done = list.filter(function(r){ return !nvTodo(r); }).slice(0, NV.lim);
+  return (f ? '<div class="msg info">Showing ' + (f === 'claude' ? 'lines waiting for Claude' : 'sales/purchases not yet marked done in Uploadify') + ' · <button type="button" class="btn ghost sm" data-nv="sub" data-v="lines" data-f="">Show all</button></div>' : '') +
+    '<div class="small muted" style="margin:2px 0 8px">Tap a line to sort it. Bank files still come in through the Import tab.</div>' +
+    '<h3 class="nvh">To sort · ' + todo.length + '</h3><div class="card nvlist">' + (todo.map(nvRow).join('') || '<div class="small muted">All sorted.</div>') + '</div>' +
+    '<h3 class="nvh">Sorted</h3><div class="card nvlist">' + done.map(nvRow).join('') + '</div>' +
+    (list.length - todo.length > NV.lim ? '<button type="button" class="btn ghost full" data-nv="more">Show more</button>' : '');
+}
+function nvPanel(r){
+  var k = NV.pk != null ? NV.pk : (nvTodo(r) ? '' : nvKey(r));
+  var cats = NV_CATS.filter(function(c){ return !c[2] || c[2] === r.dir || c[0] === k; });
+  var people = (S.people || []).map(function(p){ return p.name; });
+  var ptypes = NV_PTYPES.filter(function(p){ return C.LOAN_DIR[p[2]] === r.dir; });
+  var plain = NV_MAP[k], cur = r.category === plain ? r.type : '';
+  var h = '<h3>' + esc(r.party || r.description || 'Line') + '</h3><div class="small muted">' + esc(r.date) + ' · ' + esc(short(r.account)) + ' · <b class="' + r.dir + '">' + money(signed(r), 1) + '</b></div>' +
+    (r.description && r.description !== r.party ? '<div class="small muted" style="margin-top:4px">' + esc(r.description) + '</div>' : '') +
+    '<label for="nv-c">Category</label><select id="nv-c" data-nv-chg="cat"><option value="">Choose…</option>' + cats.map(function(c){ return '<option value="' + c[0] + '"' + (c[0] === k ? ' selected' : '') + '>' + esc(c[1]) + '</option>'; }).join('') + '</select>';
+  if (k === 'person') h += '<label for="nv-p">Person</label><input id="nv-p" list="nv-pl" value="' + esc(r.party || '') + '"><datalist id="nv-pl">' + people.map(function(n){ return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
+    '<label for="nv-t">What happened</label><select id="nv-t">' + ptypes.map(function(p){ return '<option value="' + esc(p[1] + '|' + p[2]) + '"' + (r.type === p[2] ? ' selected' : '') + '>' + esc(p[0]) + '</option>'; }).join('') + '</select>' +
+    '<label for="nv-u">Uploadify invoice # (optional note)</label><input id="nv-u" value="' + esc(r.ref || '') + '" placeholder="e.g. #10489">';
+  else if (k === 'deal') h += '<label for="nv-d">Deal name</label><input id="nv-d" list="nv-dl" value="' + esc(r.ref || '') + '" placeholder="e.g. Sapphire ring · Sully / Nally"><datalist id="nv-dl">' + nvDeals().map(function(d){ return '<option value="' + esc(d.name) + '">'; }).join('') + '</datalist>' +
+    '<label for="nv-p">' + (r.dir === 'in' ? 'Buyer' : 'Seller') + '</label><input id="nv-p" value="' + esc(r.party || '') + '">';
+  else if (k === 'sale' || k === 'buy') h += '<label for="nv-p">' + (k === 'sale' ? 'Customer' : 'Vendor') + '</label><input id="nv-p" value="' + esc(r.party || '') + '">' +
+    '<label for="nv-u">Uploadify ' + (k === 'sale' ? 'invoice' : 'purchase') + ' # (optional)</label><input id="nv-u" value="' + esc(r.ref || '') + '">' +
+    '<label class="nvchk"><input type="checkbox" id="nv-done"' + (r.uploadify === 'recorded' || r.uploadify === 'hand' ? ' checked' : '') + '> Done in Uploadify</label>';
+  else if (plain) h += '<label for="nv-t">Type</label>' + typeSelect('nv-t', plain, cur || defType(plain)) + '<label for="nv-p">Name</label><input id="nv-p" value="' + esc(r.party || '') + '">';
+  h += '<label for="nv-cmd">Command (optional)</label><input id="nv-cmd" placeholder="S: …   Z: …   C: …"><div class="small muted">S: task for Shivansh · Z: Claude posts to Zoho · C: waits for Claude</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button type="button" class="btn" data-nv="save" data-id="' + esc(r.id) + '">Save</button><button type="button" class="btn ghost" data-act="edit" data-id="' + esc(r.id) + '">Full editor</button><button type="button" class="btn ghost" data-act="close">Close</button></div>';
+  return h;
+}
+function nvSave(b, r){
+  var k = ($('nv-c') || {}).value; if (!k) return toast('Choose a category', 1);
+  var p = { review: '' }, v = function(id){ return (($(id) || {}).value || '').trim(); };
+  if (k === 'person') { var t = v('nv-t').split('|'); if (!v('nv-p')) return toast('Who is it?', 1); p.category = t[0]; p.type = t[1]; p.party = v('nv-p'); p.ref = v('nv-u'); }
+  else if (k === 'deal') { if (!v('nv-d')) return toast('Name the deal', 1); p.category = r.dir === 'in' ? 'Sales' : 'Bills'; p.type = 'Broker deal'; p.ref = v('nv-d'); p.party = v('nv-p'); p.uploadify = ''; }
+  else if (k === 'sale' || k === 'buy') { p.category = k === 'sale' ? 'Sales' : 'Bills'; p.type = k === 'sale' ? (r.category === 'Sales' && r.type !== 'Broker deal' ? r.type : 'Sales receipt') : (r.category === 'Bills' && r.type !== 'Broker deal' ? r.type : 'Supplier invoice');
+    p.party = v('nv-p'); p.ref = v('nv-u'); p.uploadify = ($('nv-done') || {}).checked ? 'recorded' : 'to_record'; }
+  else { p.category = NV_MAP[k]; p.type = v('nv-t') || defType(p.category); if (v('nv-p')) p.party = v('nv-p'); }
+  var cmd = v('nv-cmd'), c0 = cmd.charAt(0).toUpperCase(), body = cmd.replace(/^[a-z]\s*:\s*/i, '').trim();
+  if (/^c\s*:/i.test(cmd)) p.notes = (String(r.notes || '').replace(/\s*·?\s*\[For Claude\][^·]*/g, '') + ' · [For Claude] ' + (body || 'please check')).replace(/^\s*·\s*/, '').slice(0, 590);
+  b.disabled = true; b.textContent = 'Saving…';
+  call('update', [r.id], p).then(function(res){
+    upsert(res); NV.pk = null;
+    if (/^s\s*:/i.test(cmd)) return call('askShivansh', r.id, JR.token(), body).then(function(){ closeSheet(); load(S.year); toast('Saved · task sent to Shivansh'); });
+    if (/^z\s*:/i.test(cmd)) return call('zohoAsk', [r.id], body).then(function(x){ upsert(x.rows); closeSheet(); render(); toast('Saved · sent to Claude for Zoho'); });
+    closeSheet(); if (/^(Loans|Paid for others)$/.test(p.category)) load(S.year); else render(); toast(c0 === 'C' ? 'Saved · waiting for Claude' : 'Saved');
+  }).catch(function(e){ b.disabled = false; b.textContent = 'Save'; toast(e.message, 1); });
+}
+function nvLedgerView(){
+  if (!S.people || !S.pay.ok) return '<div class="loading">Loading ledgers…</div>';
+  var all = nvLedgers(), list = nvFind(all, function(x){ return x.name + ' ' + x.keys.join(' ') + ' ' + x.total; }).sort(function(a, b){ return Math.abs(b.total) - Math.abs(a.total); });
+  var owed = 0, owe = 0; all.forEach(function(x){ if (x.status === 'internal') return; if (x.total > 0) owed += x.total; else owe -= x.total; });
+  if (!NV.person || !all.some(function(x){ return x.name === NV.person; })) NV.person = (list[0] || {}).name || '';
+  var x = all.filter(function(y){ return y.name === NV.person; })[0];
+  var left = '<div class="nvpl">' + list.map(function(y){ return '<button type="button" data-nv="person" data-p="' + esc(y.name) + '"' + (y.name === NV.person ? ' class="on"' : '') + '><span>' + esc(y.name) + (y.status === 'internal' ? ' <span class="small muted">internal</span>' : '') + '</span><span class="' + (y.total >= 0 ? 'in' : 'out') + '">' + money(y.total) + '</span></button>'; }).join('') + '</div>';
+  var right = '';
+  if (x) {
+    var run = 0, regRows = x.reg.slice().sort(function(a, b){ return a.date < b.date ? -1 : 1; }).map(function(r){ var v = ppSign(r); run += v;
+      return '<tr><td class="small muted">' + esc(r.date) + '</td><td>' + esc(r.type) + '<div class="small muted">' + esc([short(r.account), r.ref, String(r.notes || '').replace(/^Zoho: (Recorded|Not yet)( · )?/, '')].filter(Boolean).join(' · ')) + '</div></td><td class="num">' + money(v, 1) + '</td><td class="num"><b>' + money(run) + '</b></td></tr>'; }).join('');
+    var upl = x.upl.map(function(u){ var v = (u.kind === 'purchase' ? -1 : 1) * Number(u.due);
+      return '<tr><td class="small muted">' + esc(u.date) + '</td><td>Uploadify ' + (u.kind === 'purchase' ? 'purchase' : 'invoice') + ' #' + esc(u.number) + '<div class="small muted">total ' + money(u.total) + ' · paid ' + money(u.paid) + '</div></td><td class="num">' + money(v, 1) + '</td><td></td></tr>'; }).join('');
+    right = '<h2 style="font-size:22px;margin:0">' + esc(x.name) + '</h2><div class="' + (x.total >= 0 ? 'in' : 'out') + '" style="font-weight:600;margin:4px 0 10px">' + (Math.abs(x.total) < 0.005 ? 'Settled' : x.total > 0 ? 'Owes you / holds for you ' + money(x.total) : 'You owe / hold for them ' + money(-x.total)) + '</div>' +
+      (regRows ? '<h3 class="nvh">Register</h3><div style="overflow-x:auto"><table class="nvt"><tbody>' + regRows + '</tbody></table></div>' : '') +
+      (upl ? '<h3 class="nvh">Open in Uploadify · as of ' + esc(S.pay.refreshed || '—') + '</h3><div style="overflow-x:auto"><table class="nvt"><tbody>' + upl + '</tbody></table></div>' : '') +
+      (x.extra ? '<div class="small muted" style="margin-top:6px">Adjustment from the People tab: ' + money(x.extra, 1) + '</div>' : '') +
+      '<div class="nvsum"><span>Register ' + money(x.regNet) + '</span><span>Uploadify ' + money(x.uplNet) + '</span>' + (x.extra ? '<span>Adjustment ' + money(x.extra) + '</span>' : '') + '<b>Total ' + money(x.total) + '</b></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn" data-act="add" data-kind="others" data-party="' + esc(x.name) + '">+ Money entry</button><button type="button" class="btn ghost" data-act="add" data-kind="loan" data-party="' + esc(x.name) + '">+ Loan entry</button></div>';
+  }
+  return '<div class="stats"><div class="stat"><div class="l">Owed to you / held for you</div><div class="n in">' + money(owed) + '</div></div><div class="stat"><div class="l">You owe / hold for others</div><div class="n out">' + money(owe) + '</div></div></div>' +
+    '<div class="small muted" style="margin-bottom:8px">Internal India/USA accounts are not in these totals.</div>' +
+    '<div class="nvtwo">' + left + '<div>' + (right || '<div class="small muted">No one yet.</div>') + '</div></div>';
+}
+function nvDealView(){
+  var all = nvDeals(), list = nvFind(all, function(d){ return d.name + ' ' + d.got + ' ' + d.paid + ' ' + d.rows.map(function(r){ return r.party; }).join(' '); });
+  if (!NV.deal || !all.some(function(d){ return d.name === NV.deal; })) NV.deal = (list[0] || {}).name || '';
+  var d = all.filter(function(x){ return x.name === NV.deal; })[0];
+  var left = '<div class="nvpl">' + list.map(function(x){ return '<button type="button" data-nv="deal" data-d="' + esc(x.name) + '"' + (x.name === NV.deal ? ' class="on"' : '') + '><span>' + esc(x.name) + '</span><span class="pill' + (x.open ? ' r' : '') + '">' + (x.open ? 'open' : 'done') + '</span></button>'; }).join('') + '</div>';
+  var right = d ? '<h2 style="font-size:22px;margin:0">' + esc(d.name) + '</h2>' +
+    '<table class="nvt" style="margin-top:10px"><tbody><tr><td>Received from buyer</td><td class="num in">' + money(d.got) + '</td></tr><tr><td>Paid to seller</td><td class="num out">' + money(d.paid) + '</td></tr><tr><td><b>Commission so far</b></td><td class="num"><b>' + money(d.comm) + '</b></td></tr><tr><td>In Zoho</td><td class="num">' + d.zoho + ' of ' + d.rows.length + ' lines</td></tr></tbody></table>' +
+    '<h3 class="nvh">Lines in this deal</h3><div class="card nvlist">' + d.rows.map(nvRow).join('') + '</div>' +
+    '<div class="small muted">Open until there’s money in from the buyer, money out to the seller, and every line is in Zoho. Type <b>Z:</b> on a line to have Claude post it.</div>' : '';
+  return '<div class="small muted" style="margin-bottom:8px">Broker deals: not your stock, so not Uploadify. To add a line to a deal, sort it as <b>Zoho deal</b> and give it the deal name.</div>' +
+    (all.length ? '<div class="nvtwo">' + left + '<div>' + right + '</div></div>' : '<div class="msg info">No broker deals yet.</div>');
+}
+document.addEventListener('click', function(e){
+  var b = e.target.closest('[data-nv]'); if (!b) return;
+  var a = b.getAttribute('data-nv');
+  if (a === 'sub') { NV.v = b.getAttribute('data-v'); if (b.hasAttribute('data-f')) NV.f = b.getAttribute('data-f'); else if (NV.v !== 'lines') NV.f = ''; NV.q = ''; NV.lim = 150; render(); return; }
+  if (a === 'more') { NV.lim += 300; render(); return; }
+  if (a === 'person') { NV.person = b.getAttribute('data-p'); render(); return; }
+  if (a === 'deal') { NV.deal = b.getAttribute('data-d'); render(); return; }
+  var r = S.rows.filter(function(x){ return x.id === b.getAttribute('data-id'); })[0]; if (!r) return;
+  if (a === 'line') { NV.pk = null; NV.line = r.id; openSheet(nvPanel(r)); return; }
+  if (a === 'save') nvSave(b, r);
+});
+document.addEventListener('change', function(e){
+  if (e.target.getAttribute('data-nv-chg') !== 'cat') return;
+  var r = S.rows.filter(function(x){ return x.id === NV.line; })[0]; if (!r) return;
+  NV.pk = e.target.value; var box = document.querySelector('#sheet .box'); if (box) box.innerHTML = nvPanel(r);
+});
+var nvT; document.addEventListener('input', function(e){ if (e.target.id !== 'nv-q') return; clearTimeout(nvT); var v = e.target.value;
+  nvT = setTimeout(function(){ NV.q = v; render(); var q = $('nv-q'); if (q) { q.focus(); q.setSelectionRange(v.length, v.length); } }, 200); });
+
+
 function download(name, text){ var b = new Blob(['﻿' + text], { type: 'text/csv' }), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 500); }
 
 /* ---------- full backup ---------- */
