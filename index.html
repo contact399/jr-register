@@ -1164,7 +1164,7 @@ function ppSign(r){   // + they owe us / − we owe them, for one register line
   if (r.category === 'Paid for others') return r.dir === 'in' ? -a : a;
   return 0;
 }
-function ppBuild(){
+function ppBuild(all){
   var list = (S.people || []).map(function(p){
     var keys = [p.name].concat(String(p.aliases || '').split(',')).map(ppNm).filter(Boolean);
     return { name: p.name, p: p, keys: keys, upl: [], reg: [], status: p.status || 'open', extra: Number(p.extra) || 0, zoho: Number(p.zoho) || 0 };
@@ -1183,7 +1183,7 @@ function ppBuild(){
     x.regNet = r2(x.reg.reduce(function(s, r){ return s + ppSign(r); }, 0));
     x.total = r2(x.uplNet + x.regNet + x.extra);
   });
-  return list.filter(function(x){ return x.p || Math.abs(x.total) >= 0.005; });
+  return list.filter(function(x){ return x.p || Math.abs(x.total) >= 0.005 || (all && x.reg.length); });
 }
 function ppPill(x){
   if (x.status === 'closed') return '<span class="pill">closed</span>';
@@ -2032,7 +2032,7 @@ function nvWeekChecks(){
     { ok: true, t: mism ? mism + ' people have both Uploadify invoices and register entries · Claude checks they agree monthly' : 'Ledger check with Uploadify: nothing to compare', go: 'ledgers' }
   ];
 }
-function nvLedgers(){ return (S.people && S.pay) ? ppBuild().filter(function(x){ return !/^(no name|—|-)?$/i.test(String(x.name || '').trim()) && (x.status !== 'closed' || Math.abs(x.total) >= 0.005); }) : []; }  // nameless old Uploadify docs were written off
+function nvLedgers(){ return (S.people && S.pay) ? ppBuild(true).filter(function(x){ return !/^(no name|—|-)?$/i.test(String(x.name || '').trim()) && (x.status !== 'closed' || Math.abs(x.total) >= 0.005); }) : []; }  // nameless old Uploadify docs were written off
 function nvDeals(){
   var by = {};
   S.rows.forEach(function(r){ if (r.status === 'void' || r.type !== 'Broker deal') return;
@@ -2057,7 +2057,7 @@ VIEWS.simple = function(){
   var subs = [['week', 'This week'], ['lines', 'Lines'], ['ledgers', 'Ledgers'], ['deals', 'Zoho deals'], ['cash', 'Rokar']];
   var todo = S.rows.filter(nvTodo).length;
   var head = '<div class="nvnav">' + subs.map(function(s){ return '<button type="button" data-nv="sub" data-v="' + s[0] + '"' + (NV.v === s[0] ? ' class="on"' : '') + '>' + s[1] + (s[0] === 'lines' && todo ? ' <span class="badge">' + todo + '</span>' : '') + '</button>'; }).join('') + '</div>';
-  var find = NV.v === 'lines' || NV.v === 'ledgers' || NV.v === 'deals' ? '<input class="nvq" id="nv-q" type="search" placeholder="Find: name, amount, deal…" value="' + esc(NV.q) + '">' : '';
+  var find = NV.v === 'lines' || NV.v === 'ledgers' || NV.v === 'deals' ? '<input class="nvq" id="nv-q" type="search" placeholder="' + (NV.v === 'ledgers' ? 'Find a person, or anything in their entries: name, amount, bank note, invoice #…' : 'Find: name, amount, deal…') + '" value="' + esc(NV.q) + '">' : '';
   return '<div class="nv">' + head + find + ({ week: nvWeek, lines: nvLines, ledgers: nvLedgerView, deals: nvDealView, cash: function(){ return VIEWS.cash(); } })[NV.v]() + '</div>';
 };
 function nvWeek(){
@@ -2117,15 +2117,15 @@ function nvSave(b, r){
 }
 function nvLedgerView(){
   if (!S.people || !S.pay.ok) return '<div class="loading">Loading ledgers…</div>';
-  var all = nvLedgers(), list = nvFind(all, function(x){ return x.name + ' ' + x.keys.join(' ') + ' ' + x.total; }).sort(function(a, b){ return Math.abs(b.total) - Math.abs(a.total); });
+  var all = nvLedgers(), list = nvFind(all, function(x){ return [x.name, x.keys.join(' '), x.total].concat(x.reg.map(function(r){ return [r.date, r.amount, r.type, r.party, r.description, r.notes, r.ref].join(' '); }), x.upl.map(function(u){ return [u.number, u.party, u.contact, u.due, u.total].join(' '); })).join(' '); }).sort(function(a, b){ return Math.abs(b.total) - Math.abs(a.total); });
   var owed = 0, owe = 0; all.forEach(function(x){ if (x.status === 'internal') return; if (x.total > 0) owed += x.total; else owe -= x.total; });
-  if (!NV.person || !all.some(function(x){ return x.name === NV.person; })) NV.person = (list[0] || {}).name || '';
+  if (!NV.person || !list.some(function(x){ return x.name === NV.person; })) NV.person = (list[0] || {}).name || '';
   var x = all.filter(function(y){ return y.name === NV.person; })[0];
   var left = '<div class="nvpl">' + list.map(function(y){ return '<button type="button" data-nv="person" data-p="' + esc(y.name) + '"' + (y.name === NV.person ? ' class="on"' : '') + '><span>' + esc(y.name) + (y.status === 'internal' ? ' <span class="small muted">internal</span>' : '') + '</span><span class="' + (y.total >= 0 ? 'in' : 'out') + '">' + money(y.total) + '</span></button>'; }).join('') + '</div>';
   var right = '';
   if (x) {
     var run = 0, regRows = x.reg.slice().sort(function(a, b){ return a.date < b.date ? -1 : 1; }).map(function(r){ var v = ppSign(r); run += v;
-      return '<div class="nvle"><div><b>' + esc(r.type) + '</b><div class="small muted">' + esc([r.date, short(r.account), r.ref, String(r.notes || '').replace(/^Zoho: (Recorded|Not yet)( · )?/, '')].filter(Boolean).join(' · ')) + '</div></div><div class="nvn">' + money(v, 1) + '<div class="small muted">bal ' + money(run) + '</div></div></div>'; }).join('');
+      return '<div class="nvle"><div><b>' + esc(r.type) + '</b><div class="small muted">' + esc([r.date, short(r.account), r.ref, r.description && r.description !== r.party ? String(r.description).slice(0, 90) : '', String(r.notes || '').replace(/^Zoho: (Recorded|Not yet)( · )?/, '').replace(/^Suggested: [^·]*(· )?/, '')].filter(Boolean).join(' · ')) + '</div></div><div class="nvn">' + money(v, 1) + '<div class="small muted">bal ' + money(run) + '</div></div></div>'; }).join('');
     var upl = x.upl.map(function(u){ var v = (u.kind === 'purchase' ? -1 : 1) * Number(u.due);
       return '<div class="nvle"><div><b>Uploadify ' + (u.kind === 'purchase' ? 'purchase' : 'invoice') + ' #' + esc(u.number) + '</b><div class="small muted">' + esc(u.date) + ' · total ' + money(u.total) + ' · paid ' + money(u.paid) + '</div></div><div class="nvn">' + money(v, 1) + '<div class="small muted">' + (u.kind === 'purchase' ? 'you owe' : 'due') + '</div></div></div>'; }).join('');
     right = '<h2 style="font-size:22px;margin:0">' + esc(x.name) + '</h2><div class="' + (x.total >= 0 ? 'in' : 'out') + '" style="font-weight:600;margin:4px 0 10px">' + (Math.abs(x.total) < 0.005 ? 'Settled' : x.total > 0 ? 'Owes you / holds for you ' + money(x.total) : 'You owe / hold for them ' + money(-x.total)) + '</div>' +
