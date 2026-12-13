@@ -2089,7 +2089,8 @@ function nvPanel(r){
     '<label for="nv-u">Uploadify ' + (k === 'sale' ? 'invoice' : 'purchase') + ' # (optional)</label><input id="nv-u" value="' + esc(r.ref || '') + '">' +
     '<label class="nvchk"><input type="checkbox" id="nv-done"' + (r.uploadify === 'recorded' || r.uploadify === 'hand' ? ' checked' : '') + '> Done in Uploadify</label>';
   else if (plain) h += '<label for="nv-t">Type</label>' + typeSelect('nv-t', plain, cur || defType(plain)) + '<label for="nv-p">Name</label><input id="nv-p" value="' + esc(r.party || '') + '">';
-  h += '<label for="nv-cmd">Command (optional)</label><input id="nv-cmd" placeholder="S: …   Z: …   C: …"><div class="small muted">S: task for Shivansh · Z: tick it for the Zoho prompt (add words for Claude after Z:) · C: waits for Claude</div>' +
+  h += '<label for="nv-n">Notes</label><textarea id="nv-n" rows="2" placeholder="optional">' + esc(C.withZoho(r.notes, '')) + '</textarea>' +
+    '<label for="nv-cmd">Command (optional)</label><input id="nv-cmd" placeholder="S: …   Z: …   C: …"><div class="small muted">S: task for Shivansh · Z: tick it for the Zoho prompt (add words for Claude after Z:) · C: waits for Claude</div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button type="button" class="btn" data-nv="save" data-id="' + esc(r.id) + '">Save</button><button type="button" class="btn ghost" data-act="edit" data-id="' + esc(r.id) + '">Full editor</button><button type="button" class="btn ghost" data-act="close">Close</button></div>';
   return h;
 }
@@ -2102,12 +2103,15 @@ function nvSave(b, r){
     p.party = v('nv-p'); p.ref = v('nv-u'); p.uploadify = ($('nv-done') || {}).checked ? 'recorded' : 'to_record'; }
   else { p.category = NV_MAP[k]; p.type = v('nv-t') || defType(p.category); if (v('nv-p')) p.party = v('nv-p'); }
   var cmd = v('nv-cmd'), c0 = cmd.charAt(0).toUpperCase(), body = cmd.replace(/^[a-z]\s*:\s*/i, '').trim();
-  if (/^c\s*:/i.test(cmd)) p.notes = (String(r.notes || '').replace(/\s*·?\s*\[For Claude\][^·]*/g, '') + ' · [For Claude] ' + (body || 'please check')).replace(/^\s*·\s*/, '').slice(0, 590);
+  if (cmd && !/^[scz]\s*:/i.test(cmd)) return toast('Commands start with S:, Z: or C:. For a note, use the Notes box.', 1);
+  var notes = $('nv-n') ? C.withZoho(v('nv-n'), C.zohoStatus(r.notes)) : String(r.notes || '');   // the Zoho status stays as it was
+  if (notes !== String(r.notes || '')) { if (notes.length > 600) return toast('Notes are too long (600 characters max)', 1); p.notes = notes; }
+  if (/^c\s*:/i.test(cmd)) p.notes = (notes.replace(/\s*·?\s*\[For Claude\][^·]*/g, '') + ' · [For Claude] ' + (body || 'please check')).replace(/^\s*·\s*/, '').slice(0, 590);
   var zr = { category: p.category, type: p.type, date: r.date, status: r.status, uploadify: p.uploadify != null ? p.uploadify : r.uploadify, notes: r.notes };
   if (/^z\s*:/i.test(cmd)) {                       // Z: no longer sends anything; it ticks the line in ✦ New view → Zoho
     if (!zKind(zr)) return toast('Z: is for expenses and broker deals (they go straight to Zoho). Sales and purchases go in Uploadify.', 1);
     if (r.date < ZOHO_START) return toast('This line is before Jan 1, 2027: it goes in through the opening balances.', 1);
-    if (body) p.notes = (String(r.notes || '').replace(/\s*·?\s*For Zoho: [^·]*/g, '') + ' · For Zoho: ' + body).replace(/^\s*·\s*/, '').slice(0, 590);
+    if (body) p.notes = (notes.replace(/\s*·?\s*For Zoho: [^·]*/g, '') + ' · For Zoho: ' + body).replace(/^\s*·\s*/, '').slice(0, 590);
   }
   b.disabled = true; b.textContent = 'Saving…';
   call('update', [r.id], p).then(function(res){
@@ -2285,7 +2289,9 @@ document.addEventListener('change', function(e){
   if (e.target.getAttribute('data-nv-chg') === 'person') { NV.person = e.target.value; render(); return; }
   if (e.target.getAttribute('data-nv-chg') !== 'cat') return;
   var r = S.rows.filter(function(x){ return x.id === NV.line; })[0]; if (!r) return;
+  var keepN = ($('nv-n') || {}).value, keepC = ($('nv-cmd') || {}).value;
   NV.pk = e.target.value; var box = document.querySelector('#sheet .box'); if (box) box.innerHTML = nvPanel(r);
+  if (keepN != null && $('nv-n')) $('nv-n').value = keepN; if (keepC != null && $('nv-cmd')) $('nv-cmd').value = keepC;
 });
 var nvT; document.addEventListener('input', function(e){ if (e.target.id !== 'nv-q') return; clearTimeout(nvT); var v = e.target.value;
   nvT = setTimeout(function(){ NV.q = v; render(); var q = $('nv-q'); if (q) { q.focus(); q.setSelectionRange(v.length, v.length); } }, 200); });
