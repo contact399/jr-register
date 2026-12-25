@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Money book</title>
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#1240e0">
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><link rel="manifest" href="manifest.webmanifest">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="book.css?v=1">
+</head>
+<body>
+<header><div class="w">
+  <div class="top"><h1>Money book</h1><span><button id="refresh">Refresh</button> <button id="out">Sign out</button></span></div>
+  <div id="cash"></div>
+  <nav id="nav" aria-label="Sections"></nav>
+</div></header>
+<main class="w"><div id="acts"></div><div id="view"><p id="load">Loading your book…</p></div></main>
+<dialog id="dlg" aria-label="Entry"></dialog>
+<div id="toast" role="status" hidden></div>
+<datalist id="ppl"></datalist><datalist id="any"></datalist>
+<script src="jr-reg.js?v=1"></script>
+<script src="bank.js?v=1" charset="utf-8"></script>
+<script src="statements.js?v=1" charset="utf-8"></script>
+<script src="book.js?v=1" charset="utf-8"></script>
+</body>
+</html>
