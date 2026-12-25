@@ -7,7 +7,7 @@
   var CATEGORIES = ['Sales', 'Bills', 'Expenses', 'Taxes', 'Owner / personal', 'Transfers',
     'Credit card payments', 'Other income / refunds', 'Loans', 'Paid for others', 'Adjustments'];
   var TYPES = {
-    'Sales': ['Sales receipt', 'Platform payout', 'Returned deposit', 'Melt lot', 'Broker deal'],
+    'Sales': ['Sales receipt', 'Platform payout', 'Returned deposit', 'Customer refund', 'Melt lot', 'Broker deal'],
     'Bills': ['Supplier invoice', 'Auction purchase', 'Memo / consignment', 'Unvault PO', 'Melt lot', 'Broker deal'],
     'Expenses': ['Software & subscriptions', 'Travel', 'Travel & local transport', 'Meals', 'Shipping & insurance',
       'Bank fees', 'Card processing fees', 'Payroll', 'Trade shows', 'Phone', 'Advertising', 'Tools & supplies',
@@ -191,6 +191,11 @@
     var d = ' ' + String(desc || '').toUpperCase() + ' ', m;
     function cut(s) { return clean(String(s).split(/ REF:| TRN:| SSN:| IMAD:| ORIG BK| BNF BK| ID:| SEC:|\/BNF|\/AC-/)[0]); }
     if ((m = d.match(/ZELLE (?:PAYMENT )?(?:FROM|TO) (.+?)(?: [A-Z]*\d[A-Z0-9]{5,}| ON \d|  | CONF|$)/))) return clean(m[1]);
+    // Foreign wires put the bank first and the real payer or payee after its account number: "BEN:/12345 ACME GEMS", "ORG:/GB12… ACME GEMS"
+    if (/BANK OF AMERICA/.test(d) && (m = d.match(/ SENDER: (.+?)(?: TRN:|$)/))) return firstWords(cut(m[1]), 4);
+    if ((m = d.match(/ BEN: ?\/\S+ (.+?)(?: OGB:| REF:| TRN:|$)/)) || (m = d.match(/ ORG: ?\/ ?\S+ (.+?)(?: OGB:| BEN:| REF:| TRN:|$)/))) {
+      var who = clean(cut(m[1]).replace(/^\d\//, '')); if (/[A-Z]{2}/.test(who) && !/JUPITER RAIN/.test(who)) return firstWords(who, 5);
+    }
     if ((m = d.match(/ B\/O: (.+?)(?: REF:| TRN:|$)/))) return firstWords(cut(m[1]), 4);
     if ((m = d.match(/ BEN: (.+?)(?: REF:| TRN:|$)/))) return firstWords(cut(m[1]), 4);
     if ((m = d.match(/ ORIG:(.+?)(?: ORIG BK| ID:|$)/))) return firstWords(cut(m[1]), 5);
@@ -213,13 +218,15 @@
     return firstWords(clean(s), 4);
   }
   function firstWords(s, n) {
-    s = clean(s).replace(/^(MR|MRS|MS|DR)\.? /, '').replace(/ (NEW YORK|BROOKLYN|JERSEY CITY|HONG KONG|LONDON)$/, '');
+    s = clean(s).replace(/^\d\//, '').replace(/^(MR|MRS|MS|DR)\.? /, '').replace(/ (NEW YORK|BROOKLYN|JERSEY CITY|HONG KONG|LONDON)$/, '');
     var c = s.match(/^(.+?),\s*(LLC|INC|LTD|CO|CORP|LIMITED|L\.L\.C\.)\b/);
     if (c) return c[1] + ', ' + c[2];
     s = s.split(',')[0];
     return s.split(' ').slice(0, n).join(' ').replace(/[,.]+$/, '');
   }
   var NOISE = /\b(INC|LLC|LTD|CO|CORP|THE|LIMITED|PURCHASE|MOBILE|RECURRING|DEBIT|CARD|WWW|COM|DESCR|IND|NAME|ORIG|ENTRY|PREM|COLL|PREMIUM|INS|US|USA|ONLINE)\b/g;
+  // The name on the line is only a bank, so the real payer or payee isn't known
+  function isBank(name) { return /\bBANK(ING)?\b|KASIKORNBANK|\bBANC[OA]\b|\bBANQUE\b|POSTFINANCE|\bHSBC\b|^UBS\b|^NATIXIS\b|^COUTTS\b|CREDIT SUISSE|FOREIGN CUR BUS ACCT/i.test(String(name || '')); }
   function keyOf(desc) {
     return counterparty(desc).toUpperCase().replace(/[^A-Z0-9&]+/g, ' ').replace(NOISE, ' ')
       .replace(/\b\d+\b/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ');
@@ -237,6 +244,15 @@
   ];
   function merchantType(D) { for (var i = 0; i < MERCHANTS.length; i++) if (MERCHANTS[i][0].test(D)) return MERCHANTS[i][1]; return ''; }
 
+  // Names that always mean the same thing: refinery money is a melt lot (never Uploadify), and some companies are a cost however they were paid
+  function knownName(desc, inn) {
+    var d = ' ' + String(desc || '').toUpperCase() + ' ';
+    if (inn) return /\bELEMETAL\b/.test(d) ? { category: 'Sales', type: 'Melt lot', why: 'Refinery payment — melt lots don’t go to Uploadify' } : null;
+    if (/PAYMENTECH|MERCHANT (BNKCD|BANKCARD|SERVICES)|BANKCARD (FEE|DISCOUNT)/.test(d)) return { category: 'Expenses', type: 'Card processing fees', why: 'Card processing fee' };
+    if (/\bFEDEX\b|\bMALCA\b|PARCEL PRO|\bBRINK'?S\b/.test(d)) return { category: 'Expenses', type: 'Shipping & insurance', why: 'Shipping company' };
+    return null;
+  }
+
   /* ---------- suggest a category ---------- */
   function sug(category, type, party, why, review) {
     return { category: category, type: type || '', party: party || '', why: why, review: !!review };
@@ -245,7 +261,7 @@
   function classify(line, account, rules) {
     var d = ' ' + String(line.description || '').toUpperCase() + ' ', inn = line.amount > 0, t = line.bankType || '';
     var kind = (account && account.kind) || 'checking', cp = counterparty(line.description), key = keyOf(line.description);
-    var r = findRule(rules, key, d);
+    var r = findRule(rules, key, d); if (r && !ruleFits(r, inn)) r = null;
     if (r && r.priority === 'user') return sug(r.category, r.type, r.party || titleCase(cp), 'Your rule', false);
 
     // cards
@@ -309,6 +325,9 @@
       return sug('Sales', 'Platform payout', titleCase(plat === '1STDIBS' ? '1stdibs' : plat), 'Payout from a selling platform', false);
     }
 
+    var kn = t !== 'DEBIT_CARD' && !/CARD PURCHASE|CHECKCARD/.test(d) ? knownName(d, inn) : null;
+    if (kn) return sug(kn.category, kn.type, titleCase(cp), kn.why, true);
+
     // by how the money moved
     var isCheckPaid = t === 'CHECK_PAID' || /^ CHECK #?\s*\d+/.test(d);
     if (isCheckPaid && !inn) return sug('Bills', 'Supplier invoice', 'Check #' + (line.checkNo || (d.match(/CHECK #?\s*(\d+)/) || [, ''])[1]), 'Check you wrote — who was it to?', true);
@@ -334,6 +353,14 @@
       return inn ? sug('Other income / refunds', 'Other', titleCase(cp), 'Bank deposit — new name', true)
         : sug('Expenses', 'Other', titleCase(cp), 'Automatic payment — new name', true);
     return inn ? sug('', '', titleCase(cp), 'Not sure what this is', true) : sug('', '', titleCase(cp), 'Not sure what this is', true);
+  }
+  // A rule made from money in must not sort money out (and the other way round): "always a sale" says nothing about paying them.
+  function ruleFits(r, inn) {
+    if (LOAN_DIR[r.type]) return (LOAN_DIR[r.type] === 'in') === inn;
+    if (r.type === 'Returned deposit' || r.type === 'Customer refund') return !inn;
+    if (r.category === 'Sales') return inn;
+    if (r.category === 'Bills') return !inn;
+    return true;
   }
   var GENERIC = /^(WIRE|CARD|PAYMENT|CHECK|DEPOSIT|TRANSFER|ZELLE|BANK|NEW|NYS|NYC|AMAZON|SQ|TST|THE|AIR|HOTEL|CITY|FIRST|INTL|INTERNATIONAL|DOMESTIC)$/;
   function findRule(rules, key, D) {
@@ -393,7 +420,7 @@
 
   var api = { CATEGORIES: CATEGORIES, TYPES: TYPES, LOAN_DIR: LOAN_DIR, UPLOADIFY_CATS: UPLOADIFY_CATS, ZOHO_ONLY_TYPES: ZOHO_ONLY_TYPES,
     goesTo: goesTo, needsUploadify: needsUploadify, needsZoho: needsZoho, zohoStatus: zohoStatus, withZoho: withZoho,
-    parseCSV: parseCSV, readFile: readFile, counterparty: counterparty, keyOf: keyOf, classify: classify,
+    parseCSV: parseCSV, readFile: readFile, counterparty: counterparty, keyOf: keyOf, knownName: knownName, isBank: isBank, classify: classify,
     hashOf: hashOf, hashLines: hashLines, learn: learn, isoDate: isoDate, num: num, titleCase: titleCase };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.JRReg = api;
 })(this);

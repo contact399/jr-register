@@ -1,6 +1,7 @@
 (function(){
 'use strict';
 var NEWMODE = !!window.JR_NEW;   // new.html: ✦ New view on its own page, its sections are the tabs
+var TRY = NEWMODE && !!window.JR_TRY;   // try.html: the same data, with "Sort by name" (see the end of the ✦ New view part)
 var C = window.JRReg, S = { tab: NEWMODE ? 'simple' : 'week', rows: [], accounts: [], rules: [], years: [], counts: {}, balances: {}, loans: [], imports: [] };
 var F = { acct: '', cat: '', month: '', q: '', upl: 'to_record', zoho: 'ready', limit: 200 };
 var $ = function (id) { return document.getElementById(id); };
@@ -14,7 +15,22 @@ function aname(k){ var a = acct(k); return a.name || k; }
 function short(k){ var a = acct(k); return a.kind === 'cash' ? (a.name || 'Rokar') : (a.bank === 'Bank of America' ? 'BofA' : a.bank || k) + (a.last4 ? ' …' + a.last4 : ''); }
 function today(){ return S.today || new Date().toISOString().slice(0,10); }
 function upsert(list){ (list||[]).forEach(function(r){ var i = S.rows.findIndex(function(x){ return x.id === r.id; }); if (i >= 0) S.rows[i] = r; else S.rows.push(r);
-  if (r.category === 'Loans' || r.category === 'Paid for others') { var j = S.loans.findIndex(function(x){ return x.id === r.id; }); if (j >= 0) S.loans[j] = r; else S.loans.push(r); } }); recount(); }
+  var j = S.loans.findIndex(function(x){ return x.id === r.id; }), own = r.category === 'Loans' || r.category === 'Paid for others';
+  if (own) { if (j >= 0) S.loans[j] = r; else S.loans.push(r); } else if (j >= 0) S.loans.splice(j, 1); }); recount(); }   // moved off a person → off their ledger too
+/* Lines of another year. The server sends one year at a time (plus open lines), so anything that can run over New Year asks for its neighbours here. */
+var YR = {};
+function yearGet(y){ y = String(y); return YR[y] || (YR[y] = call('yearRows', y).catch(function(e){ delete YR[y]; throw e; })); }
+function loadOld(){                                   // the years next to the one on screen → S.old
+  if (S.oldFor === S.year) return;
+  var want = S.year, ys = [Number(want) - 1, Number(want) + 1].map(String).filter(function(y){ return S.years.indexOf(y) >= 0; });
+  S.oldFor = want; S.old = []; S.oldWait = ys.length > 0; S.oldErr = '';
+  if (!ys.length) return;
+  Promise.all(ys.map(yearGet)).then(function(l){ if (S.year !== want) return; S.old = [].concat.apply([], l).filter(function(r){ return r.status !== 'void'; }); S.oldWait = false; if (S.tab === 'simple') render(); },
+    function(e){ if (S.year !== want) return; S.oldWait = false; S.oldErr = (e && e.message) || 'error'; if (S.tab === 'simple') render(); });
+}
+function allRows(){ if (!S.old || !S.old.length) return S.rows; var have = {}; S.rows.forEach(function(r){ have[r.id] = 1; }); return S.rows.concat(S.old.filter(function(r){ return !have[r.id]; })); }
+function rowById(id){ var f = function(x){ return x.id === id; }; return S.rows.filter(f)[0] || S.loans.filter(f)[0] || (S.old || []).filter(f)[0]; }
+function noSug(n){ return String(n || '').replace(/^\s*Suggested:[^·]*(·\s*)?/, '').trim(); }   // drops only the app's own hint, keeps what was written after it
 function recount(){ S.counts.review = S.rows.filter(function(r){ return r.status !== 'void' && r.review === '1'; }).length;
   S.counts.uploadify = S.rows.filter(function(r){ return r.status !== 'void' && (r.uploadify === 'to_record' || /^bill_(expense|nonstock)$/.test(r.uploadify)); }).length; }
 function rulesForMatch(){ // user rules first
@@ -26,7 +42,7 @@ function load(year){
   return call('boot', year || '').then(function(r){
     S.rows = r.rows; S.accounts = r.accounts.sort(function(a,b){ return (a.order||99)-(b.order||99); }); S.rules = r.rules;
     S.years = r.years; S.year = r.year; S.counts = r.counts; S.balances = r.balances; S.loans = r.loans || []; S.imports = r.imports || [];
-    S.sheetUrl = r.sheetUrl; S.today = r.today;
+    S.sheetUrl = r.sheetUrl; S.today = r.today; YR = {}; S.old = []; S.oldFor = '';
     var ys = S.years.slice(); if (ys.indexOf(String(new Date().getFullYear())) < 0) ys.push(String(new Date().getFullYear()));
     $('year').innerHTML = ys.sort().reverse().map(function(y){ return '<option' + (y === S.year ? ' selected' : '') + '>' + y + '</option>'; }).join('');
     render(); loadDocs(); loadPay(); loadPeople(); loadPieces();
@@ -37,8 +53,9 @@ $('year').addEventListener('change', function(){ load(this.value); });
 /* ---------- tabs ---------- */
 var TABS = [['simple','✦ New view'],['week','This week'],['review','Review'],['register','Register'],['uploadify','Uploadify'],['zoho','Zoho'],['docs','Invoices & bills'],['cash','Rokar'],['people','People'],['partners','Partnerships'],['loans','Loans & owed'],['import','Import'],['reports','Reports'],['guide','Guide'],['accounts','Accounts']];
 function renderTabs(){
+  if (TRY) return sgTabs();
   if (NEWMODE) {
-    var todo = S.rows.filter(nvTodo).length, zn = nvzLists().post.length;
+    var todo = S.rows.filter(nvTodo).length, zl0 = nvzLists(), zn = zl0.post.length + zl0.hand.length;
     $('tabs').innerHTML = NV_SUBS.map(function(t){ var n = t[0] === 'lines' ? todo : t[0] === 'zoho' ? zn : 0, on = S.tab === 'simple' && NV.v === t[0];
       return '<button type="button" data-nv="sub" data-v="' + t[0] + '"' + (on ? ' class="on" aria-current="page"' : '') + '>' + t[1] + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('') +
       '<button type="button" onclick="location.href=\'index.html\'">Old register ↗</button>';
@@ -50,9 +67,22 @@ function renderTabs(){
   }).join('') + '<button type="button" onclick="window.open(\'https://app.jupiterrain.com/petty.html\', \'_blank\')">Petty cash ↗</button><button type="button" onclick="location.href=\'payroll.html\'">Payroll</button>';
 }
 var FIND = {}, FIND_OWN = /^(register|people|partners|import|simple)$/;   // those tabs already have their own search box
-function render(){ renderTabs(); var f = VIEWS[S.tab] || VIEWS.register;
+var VIEWKEY = '';
+function render(){ renderTabs(); var vk = S.tab + '|' + (S.tab === 'simple' ? NV.v : ''), same = vk === VIEWKEY, y = window.scrollY, ae = document.activeElement, fid = ae && ae.id && $('main').contains(ae) ? ae.id : '', sel = null;
+  if (fid) try { sel = [ae.selectionStart, ae.selectionEnd]; } catch (x) {}
+  VIEWKEY = vk; if (!same) navPush(vk); var f = VIEWS[S.tab] || VIEWS.register;
   $('main').innerHTML = (FIND_OWN.test(S.tab) ? '' : '<div class="findbar"><input id="find-q" type="search" placeholder="Find on this tab: name, amount, invoice #…" value="' + esc(FIND[S.tab] || '') + '"><span id="find-n"></span></div>') +
-    (S.tab !== 'import' && S.accounts.length ? upNag() : '') + f(); window.scrollTo(0, 0); after(); }
+    (S.tab !== 'import' && S.accounts.length ? upNag() : '') + f(); window.scrollTo(0, same ? y : 0); after();
+  if (same && fid && $(fid) && document.activeElement !== $(fid)) { $(fid).focus({ preventScroll: true }); if (sel && sel[0] != null) try { $(fid).setSelectionRange(sel[0], sel[1]); } catch (x) {} } }
+/* Phone Back button (New view pages): goes to the section you were on before, and closes an open box first, instead of leaving the site. */
+var NAVPOP = false;
+function navPush(vk){ if (!NEWMODE || NAVPOP) return; try { if (!history.state || !history.state.jr) history.replaceState({ jr: 'base' }, ''); history.pushState({ jr: vk }, ''); } catch (x) {} }
+if (NEWMODE) window.addEventListener('popstate', function(e){
+  var st = (e.state || {}).jr; if (!st) return;
+  if ($('sheet')) { closeSheet(); history.pushState({ jr: VIEWKEY }, ''); return; }
+  if (st === 'base') { history.back(); return; }
+  var p = st.split('|'); S.tab = p[0]; if (p[1]) NV.v = p[1]; NAVPOP = true; try { render(); } finally { NAVPOP = false; }
+});
 /* ---------- find bar: filters whatever the tab shows (lines, table rows, cards) ---------- */
 function findNorm(t){ return String(t || '').toLowerCase().replace(/[$,]/g, '').replace(/\s+/g, ' '); }
 function applyFind(){
@@ -226,8 +256,8 @@ VIEWS.uploadify = function(){
 /* ---------- Uploadify invoices: link money-in lines to Uploadify invoices (split any way), send to Claude, undo (backend file zzRegPay) ---------- */
 S.pay = { upl: [], allocs: [], refreshed: '', ok: false };
 var PV = { id: '', q: '' };
-function loadPay(){ return call('payBoot').then(function(r){ setPay(r); if (/^(uploadify|review|docs|week|people|simple)$/.test(S.tab)) render(); }).catch(function(e){ S.pay.err = (e && e.message) || 'error'; if (/^(uploadify|people)$/.test(S.tab)) render(); }); }
-function setPay(r){ if (!r || !r.upl) return; S.pay = { upl: r.upl, allocs: r.allocs || [], refreshed: r.refreshed || '', refreshAsked: r.refreshAsked || '', ok: true }; }
+function loadPay(){ return call('payBoot').then(function(r){ setPay(r); if (/^(uploadify|review|docs|week|people|simple)$/.test(S.tab)) render(); }).catch(function(e){ S.pay.err = (e && e.message) || 'error'; if (/^(uploadify|people|simple)$/.test(S.tab)) render(); }); }
+function setPay(r){ if (!r || !r.upl) return; S.pay = { upl: r.upl, allocs: r.allocs || [], refreshed: r.upl.reduce(function(m, u){ var d = String(u.refreshed || ''); return d && (!m || d < m) ? d : m; }, '') || r.refreshed || '', refreshAsked: r.refreshAsked || '', ok: true }; }
 function payMethod(k){ var a = acct(k); return a.kind === 'cash' ? 'Cash' : (a.bank || a.name || k); }
 function uplOf(id){ for (var i = 0; i < S.pay.upl.length; i++) if (S.pay.upl[i].uplId === String(id)) return S.pay.upl[i]; return null; }
 function piecesOf(payId){ return S.pay.allocs.filter(function(a){ return a.payId === payId; }); }
@@ -632,7 +662,7 @@ var OTAG = { 'Paid back to us': 'paid back to us', 'Received for them': 'receive
  * Balance = Uploadify (open invoices − open purchases) + register (loans, money held, paid for others) + extra.
  * + means they owe us, − means we owe them. Names are matched through the People tab's aliases. */
 var PP = { q: '', f: 'all', open: '', edit: '' };
-function loadPeople(){ return call('peopleBoot').then(function(r){ S.people = (r && r.people) || []; if (S.tab === 'people' || S.tab === 'simple') render(); }).catch(function(){ S.people = S.people || []; }); }
+function loadPeople(){ return call('peopleBoot').then(function(r){ S.people = (r && r.people) || []; if (S.tab === 'people' || S.tab === 'simple') render(); }).catch(function(){ S.people = S.people || []; if (S.tab === 'simple') render(); }); }
 function ppNm(s){ return String(s || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').replace(/\b(inc|llc|ltd|limited|co|corp|the|gmbh|sa|pvt|private)\b/g, ' ').replace(/\s+/g, ' ').trim(); }
 function ppSign(r){   // + they owe us / − we owe them, for one register line
   var a = Number(r.amount) || 0;
@@ -1108,7 +1138,7 @@ function readPdfStatement(lines, fileName){
 }
 function readFiles(files){
   IMP = []; var n = files.length, done = 0, el = $('imp');
-  var fin = function(info){ info.account = guessAccount(info); IMP.push(info); if (++done === n) showImport(); };
+  var fin = function(info){ info.account = guessAccount(info); IMP.push(info); if (++done === n) impYears().then(showImport); };
   if (el && [].some.call(files, function(f){ return /pdf$/i.test(f.name) || /pdf/.test(f.type); })) el.innerHTML = '<div class="msg info">Reading the PDF…</div>';
   [].forEach.call(files, function(f){
     var rd = new FileReader();
@@ -1120,6 +1150,17 @@ function readFiles(files){
     rd.readAsText(f);
   });
 }
+/* A file can reach into another year (a January statement that starts in December): get those lines too before comparing. */
+function impYears(){
+  var ys = {}; S.impErr = '';
+  IMP.forEach(function(info){ (info.allLines || info.lines).forEach(function(l){ [-5, 5].forEach(function(n){ var d = new Date(l.date + 'T12:00:00'); if (isNaN(d)) return; d.setDate(d.getDate() + n); ys[d.getFullYear()] = 1; }); }); });
+  var need = Object.keys(ys).filter(function(y){ return y !== String(S.year) && S.years.indexOf(y) >= 0; });
+  return Promise.all(need.map(yearGet)).then(function(l){ S.impRows = [].concat.apply([], l); }, function(e){ S.impRows = []; S.impErr = (e && e.message) || 'error'; });
+}
+function impAll(){ var have = {}; S.rows.forEach(function(r){ have[r.id] = 1; }); return S.rows.concat((S.impRows || []).filter(function(r){ return !have[r.id]; })); }
+/* An entry that didn't come from a bank file and that the server doesn't pair by itself (it only pairs what was typed in the app):
+   the cash and wire log, or lines Claude added in bulk. Once paired it carries the bank line's own code, so it is left alone. */
+function isLogged(r){ return !/^(import:|manual|petty)/.test(r.source || '') && String(r.hash || '').indexOf(r.account + '-') !== 0; }
 function prepare(info){
   var a = acct(info.account), rules = rulesForMatch(), existing = {};
   if (!info.allLines) info.allLines = info.lines;
@@ -1128,24 +1169,29 @@ function prepare(info){
     var mine = info.allLines.filter(function(l){ return a.last4 && l.acctL4 === a.last4; });
     info.otherAcct = info.allLines.length - mine.length; info.lines = mine;
   }
-  S.rows.forEach(function(r){ if (r.hash) existing[r.hash] = 1; });
+  var known = impAll();
+  known.forEach(function(r){ if (r.hash) existing[r.hash] = 1; });
   C.hashLines(info.account, info.lines);
-  var b = { upl: 0, cash: 0, bank: 0, transfer: 0, review: 0, dupe: 0 }, isPdf = /^pdf_/.test(info.format);
+  var b = { upl: 0, cash: 0, bank: 0, transfer: 0, review: 0, dupe: 0, log: 0 }, isPdf = /^pdf_/.test(info.format);
   // The same money from a PDF statement and from a CSV is worded differently, so the hash can't catch it: match a line
   // already in the register from the OTHER kind of file (same account, in/out, amount, within 3 days). A PDF also matches
-  // any line on the same date (what was typed in by hand, or an earlier PDF).
-  var near = S.rows.filter(function(r){ return r.account === info.account && r.status !== 'void' && (isPdf || (r.hash && /\.pdf$/i.test(r.source || ''))); })
-    .map(function(r){ return { date: r.date, dir: r.dir, amt: Number(r.amount).toFixed(2), pdf: /\.pdf$/i.test(r.source || ''), used: 0 }; });
+  // any line on the same date (what was typed in by hand, or an earlier PDF). Logged entries (see isLogged) match any file, within 5 days.
+  // A line whose own code is already here is settled first, so it can't use up the entry another line needs.
+  var here = {}; info.lines.forEach(function(l){ here[l.hash] = 1; });
+  var near = known.filter(function(r){ return r.account === info.account && r.status !== 'void' && !(r.hash && here[r.hash]) && (isPdf || (r.hash && /\.pdf$/i.test(r.source || '')) || isLogged(r)); })
+    .map(function(r){ return { r: r, date: r.date, dir: r.dir, amt: Number(r.amount).toFixed(2), pdf: /\.pdf$/i.test(r.source || ''), log: isLogged(r), used: 0 }; });
   function dayGap(a, b){ return Math.abs((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 864e5); }
   function takeNear(o){ var amt = o.amount.toFixed(2), best = null;
     near.forEach(function(x){ if (x.used || x.dir !== o.dir || x.amt !== amt) return; var g = dayGap(x.date, o.date);
-      if (g > 3 || (isPdf && x.pdf && g > 0)) return; if (!best || g < dayGap(best.date, o.date)) best = x; });
-    if (best) best.used = 1; return !!best; }
+      if (g > (x.log ? 5 : 3) || (isPdf && x.pdf && g > 0)) return; if (!best || g < dayGap(best.date, o.date)) best = x; });
+    if (best) best.used = 1; return best; }
+  info.logged = [];
   info.prepared = info.lines.map(function(l){
     var s = C.classify(l, a, rules), dir = l.amount >= 0 ? 'in' : 'out';
     var o = { hash: l.hash, date: l.date, dir: dir, amount: Math.abs(l.amount), description: l.description, ref: l.checkNo ? 'Check #' + l.checkNo : '',
       category: s.category, type: s.type, party: s.party, review: s.review, cash: s.type === 'To cash register' && !s.review, why: s.why };
-    if (existing[l.hash] || takeNear(o)) { b.dupe++; o.dupe = 1; }
+    var hit = existing[l.hash] ? {} : takeNear(o);
+    if (hit) { o.dupe = 1; if (hit.log) { b.log++; info.logged.push({ line: o, r: hit.r }); } else b.dupe++; }
     else if (s.review) b.review++; else if (s.category === 'Sales' || s.category === 'Bills') b.upl++; else if (o.cash) b.cash++; else if (s.category === 'Transfers' || s.category === 'Credit card payments') b.transfer++; else b.bank++;
     return o;
   });
@@ -1153,6 +1199,7 @@ function prepare(info){
 }
 function showImport(){
   var el = $('imp'); if (!el) return;
+  if (S.impErr) { el.innerHTML = '<div class="msg bad">Couldn’t check last year’s lines (' + esc(S.impErr) + '), so nothing was compared. Choose the file again.</div>'; return; }
   el.innerHTML = IMP.map(function(info, i){
     if (info.problems.length || !info.lines.length) return '<div class="card"><b>' + esc(info.fileName) + '</b><div class="msg bad">' + esc(info.problems[0] || 'No lines found in this file.') + '</div></div>';
     if (info.account && !info.saved && info.preparedFor !== info.account) { prepare(info); info.preparedFor = info.account; }
@@ -1166,9 +1213,11 @@ function showImport(){
         '<tr><td>Expenses, taxes, fees, payroll → register only</td><td><b>' + b.bank + '</b></td></tr>' +
         '<tr><td>Own transfers &amp; card payments → not counted as income or cost</td><td><b>' + b.transfer + '</b></td></tr>' +
         '<tr><td>Need you → Review tab</td><td><b>' + b.review + '</b></td></tr>' +
-        '<tr><td class="muted">Already in the register (this year) → skipped</td><td class="muted">' + b.dupe + '</td></tr>' +
+        '<tr><td class="muted">Already in the register → skipped</td><td class="muted">' + b.dupe + '</td></tr>' +
+        (b.log ? '<tr><td class="muted">Same payment as one in your cash and wire log → kept once</td><td class="muted">' + b.log + '</td></tr>' : '') +
         (info.otherAcct ? '<tr><td class="muted">Other accounts in this combined statement (…' + esc((info.accountsL4 || []).join(', …')) + ') → left out; import them under their own account</td><td class="muted">' + info.otherAcct + '</td></tr>' : '') + '</table></div>' +
-        '<button type="button" class="btn full" data-act="impSave" data-i="' + i + '"' + (info.saved ? ' disabled' : '') + '>' + (info.saved ? 'Saved' : 'Save ' + (info.lines.length - b.dupe) + ' lines') + '</button>' : '') +
+        (b.log ? '<details class="small" style="margin-top:8px"><summary>See the ' + b.log + ' kept once</summary>' + info.logged.map(function(x){ return '<div style="padding:5px 0;border-bottom:1px solid var(--line)">' + esc(x.line.date) + ' · ' + (x.line.dir === 'in' ? '+' : '−') + money(x.line.amount) + ' · bank: ' + esc(x.line.party || x.line.description) + '<br><span class="muted">your entry: ' + esc(x.r.date) + ' · ' + esc(x.r.party) + '</span></div>'; }).join('') + '</details>' : '') +
+        '<button type="button" class="btn full" data-act="impSave" data-i="' + i + '"' + (info.saved ? ' disabled' : '') + '>' + (info.saved ? 'Saved' : 'Save ' + (info.lines.length - b.dupe - (b.log || 0)) + ' lines') + '</button>' : '') +
       (info.result ? '<div class="msg ok">' + esc(info.result) + '</div>' : '') + '</div>';
   }).join('');
 }
@@ -1183,7 +1232,8 @@ function impSave(i, btn){
   parts.forEach(function(part, j){ p = p.then(function(){ btn.textContent = 'Saving ' + (j + 1) + ' of ' + parts.length + '…';
     return call('importBatch', Object.assign({}, meta, { part: parts.length > 1, last: j === parts.length - 1, prev: { added: added, matched: matched, dupes: dupes }, from: info.period ? info.period[0] : info.prepared.reduce(function(m, o){ return !m || o.date < m ? o.date : m; }, ''), to: info.period ? info.period[1] : info.prepared.reduce(function(m, o){ return o.date > m ? o.date : m; }, '') }), part).then(function(r){ added += r.added.length; matched += r.matched; dupes += r.dupes; upsert(r.added); }); }); });
   p.then(function(){ info.saved = 1; info.result = added + ' lines added · ' + matched + ' matched to entries you typed · ' + dupes + ' were already there.'; toast('Imported ' + info.fileName); return call('boot', S.year); })
-   .then(function(r){ if (r) { S.rows = r.rows; S.counts = r.counts; S.balances = r.balances; S.loans = r.loans || []; S.imports = r.imports || []; S.accounts = r.accounts.sort(function(a,b){ return (a.order||99)-(b.order||99); }); renderTabs(); } showImport(); })
+   .then(function(r){ if (r) { S.rows = r.rows; S.counts = r.counts; S.balances = r.balances; S.loans = r.loans || []; S.imports = r.imports || []; S.accounts = r.accounts.sort(function(a,b){ return (a.order||99)-(b.order||99); }); renderTabs(); }
+      YR = {}; S.oldFor = ''; IMP.forEach(function(x){ if (!x.saved) x.preparedFor = ''; }); return impYears(); }).then(function(){ showImport(); })   // a second file of the same account is compared again, now that this one is in
    .catch(function(e){ toast(e.message, 1); btn.disabled = false; btn.textContent = 'Try again'; });
 }
 
@@ -1364,7 +1414,7 @@ function countSave(btn){
     .then(function(r){ upsert(r); bumpBal(r); closeSheet(); toast('Rokar set to ' + money(c)); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; });
 }
 function editForm(id){
-  var r = S.rows.filter(function(x){ return x.id === id; })[0] || S.loans.filter(function(x){ return x.id === id; })[0]; if (!r) return;
+  var r = rowById(id); if (!r) return;
   ED = { id: id };
   openSheet('<h3>' + (r.dir === 'in' ? 'Money in' : 'Money out') + ' · ' + money(r.amount) + '</h3><div class="small muted">' + esc(aname(r.account)) + ' · added ' + esc(r.addedAt) + ' · ' + esc(r.source) + '</div>' +
     (r.description ? '<div class="desc">' + esc(r.description) + '</div>' : '') +
@@ -1386,18 +1436,36 @@ function saveRuleFor(r, cat, type, party){
   var key = C.keyOf(r.description); if (!key) return Promise.resolve();
   return call('saveRule', { key: key, match: 'key', category: cat, type: type, party: party }).then(function(rule){
     S.rules = S.rules.filter(function(x){ return !(x.key === rule.key && x.match === rule.match); }); S.rules.unshift(rule);
-    var same = S.rows.filter(function(x){ return x.id !== r.id && x.review === '1' && x.status !== 'void' && C.keyOf(x.description) === key; });
+    var same = S.rows.filter(function(x){ return x.id !== r.id && x.dir === r.dir && x.review === '1' && x.status !== 'void' && C.keyOf(x.description) === key; });
     if (!same.length) return;
     return call('update', same.map(function(x){ return x.id; }), { category: cat, type: type, party: party, review: '' }).then(function(u){ upsert(u); toast('Also sorted ' + u.length + ' more like it'); });
   });
 }
-function cashMirror(r, p){   // a withdrawal confirmed as cash → put the money into the cash register too
-  if (p.type !== 'To cash register' || r.account === 'CASH' || r.link || r.dir !== 'out') return Promise.resolve();
-  return call('add', [{ date: r.date, account: 'CASH', dir: 'in', amount: r.amount, category: 'Transfers', type: 'To cash register', party: 'From ' + r.account, notes: 'Cash taken out of the bank', uploadify: '', source: 'manual-link' }])
-    .then(function(c){ upsert(c); bumpBal(c); return call('update', [r.id], { review: '' }); });
+/* Cash taken out of the bank has a twin line in Rokar. This keeps the two together: sorted as cash → the twin is there, once;
+   changed to something else, or voided → the twin is voided too. */
+function isCashOut(o){ return o.type === 'To cash register' && o.category === 'Transfers'; }
+function cashTwin(r){
+  var look = function(rows){ return rows.filter(function(x){ return x.account === 'CASH' && x.dir === 'in' && x.type === 'To cash register' && ((r.link && x.id === r.link) || (x.link && x.link === r.id) || String(x.notes || '').indexOf('[' + r.id + ']') >= 0); })[0]; };
+  var t = look(S.rows); if (t || String(r.date).slice(0, 4) === String(S.year)) return Promise.resolve(t || null);
+  return yearGet(String(r.date).slice(0, 4)).then(function(rows){ return look(rows) || null; });
+}
+function cashMirror(r, p){
+  var now = { category: p.category != null ? p.category : r.category, type: p.type != null ? p.type : r.type }, want = isCashOut(now) && (p.status || r.status) !== 'void', was = isCashOut(r);
+  if (r.account === 'CASH' || r.dir !== 'out' || (!want && !was)) return Promise.resolve(null);
+  return cashTwin(r).then(function(t){
+    if (t) {
+      if ((t.status !== 'void') === want) return null;
+      return call('update', [t.id], { status: want ? 'active' : 'void' }).then(function(u){ bumpBal([{ account: 'CASH', dir: 'in', amount: t.amount }], want ? 1 : -1); upsert(u); return u[0]; });
+    }
+    if (want && r.link && !/^bank:/.test(r.link))      // its twin was voided in an earlier visit: bring it back
+      return call('update', [r.link], { status: 'active' }).then(function(u){ if (u.length) { upsert(u); bumpBal(u); } return u[0]; });
+    if (!want) return null;
+    return call('addOnce', [{ date: r.date, account: 'CASH', dir: 'in', amount: r.amount, category: 'Transfers', type: 'To cash register', party: 'From ' + r.account, notes: 'Cash taken out of the bank [' + r.id + ']', uploadify: '', source: 'manual-link' }])
+      .then(function(c){ var had = S.rows.some(function(x){ return x.id === c[0].id; }); upsert(c); if (!had) bumpBal(c); return c[0]; });
+  });
 }
 function editSave(btn, extra, okMsg){
-  var r = S.rows.filter(function(x){ return x.id === ED.id; })[0] || S.loans.filter(function(x){ return x.id === ED.id; })[0];
+  var r = rowById(ED.id);
   var p = { date: $('e-date').value, amount: C.num($('e-amt').value), account: $('e-acct').value, dir: $('e-dir').value, category: $('e-cat').value, type: $('e-type').value,
     party: $('e-party').value.trim(), ref: $('e-ref').value.trim(), uploadify: $('e-upl').value, notes: $('e-notes').value.trim(), review: '' };
   if (!(p.amount > 0)) return toast('Amount must be above 0', 1);
@@ -1416,7 +1484,7 @@ function editSave(btn, extra, okMsg){
 function reviewOk(id, btn, thenLink, extra){
   var r = S.rows.filter(function(x){ return x.id === id; })[0], cat = $('c-' + id).value, type = $('t-' + id).value, party = $('p-' + id).value.trim();
   if (!cat) return toast('Pick a category', 1);
-  var always = $('a-' + id) && $('a-' + id).checked, p = { category: cat, type: type, party: party, review: '', notes: String(r.notes || '').replace(/^Suggested:.*$/, '').trim() };
+  var always = $('a-' + id) && $('a-' + id).checked, p = { category: cat, type: type, party: party, review: '', notes: noSug(r.notes) };
   if (cat === 'Loans') { p.type = type || (r.dir === 'out' ? 'Lent money' : 'Borrowed'); }
   if (C.ZOHO_ONLY_TYPES.indexOf(p.type) >= 0) p.uploadify = '';
   if (C.needsZoho(cat) && !C.zohoStatus(p.notes)) p.notes = C.withZoho(p.notes, 'not_yet');
@@ -1444,10 +1512,10 @@ function quickSet(id, patch, msg){
 }
 function setUpl(id, v){ call('update', [id], { uploadify: v }).then(function(u){ upsert(u); render(); toast(v === 'recorded' ? 'Marked recorded' : 'Back in the queue'); }).catch(function(x){ toast(x.message, 1); }); }
 function voidIt(btn){
-  var r = S.rows.filter(function(x){ return x.id === ED.id; })[0] || S.loans.filter(function(x){ return x.id === ED.id; })[0], undo = r.status === 'void';
+  var r = rowById(ED.id), undo = r.status === 'void';
   if (!undo && !confirm('Void this line? It stays in the sheet but stops counting.')) return;
   btn.disabled = true;
-  call('update', [ED.id], { status: undo ? 'active' : 'void' }).then(function(u){ S.balances[r.account] = Math.round(((S.balances[r.account] || 0) + (undo ? 1 : -1) * signed(r)) * 100) / 100; upsert(u); closeSheet(); toast(undo ? 'Restored' : 'Voided'); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; });
+  call('update', [ED.id], { status: undo ? 'active' : 'void' }).then(function(u){ S.balances[r.account] = Math.round(((S.balances[r.account] || 0) + (undo ? 1 : -1) * signed(r)) * 100) / 100; upsert(u); return cashMirror(r, { status: undo ? 'active' : 'void' }); }).then(function(){ closeSheet(); toast(undo ? 'Restored' : 'Voided'); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; });
 }
 function acctForm(key){
   var a = key ? acct(key) : {};
@@ -1475,12 +1543,13 @@ function csvOf(rows){
  * Uploadify is done by hand (the ledger reads Uploadify's open invoices, it never writes them); broker deals go to Zoho.
  * Commands on a line: "S: …" task for Shivansh · "Z: …" ticks it in the Zoho section (copy the prompt from there) · "C: …" waits for Claude (in chat). */
 var NV_SUBS = [['week', 'This week'], ['lines', 'Lines'], ['ledgers', 'Ledgers'], ['deals', 'Zoho deals'], ['zoho', 'Zoho'], ['cash', 'Rokar']];
-var NV = { v: (function(){ try { var v = NEWMODE && localStorage.getItem('jrr_nv'); return v && /^(week|lines|ledgers|deals|zoho|cash)$/.test(v) ? v : 'week'; } catch (e) { return 'week'; } })(), q: '', person: '', deal: '', lim: 150, zt: {} };
+var NV = { v: (function(){ try { var v = NEWMODE && localStorage.getItem('jrr_nv'); return v && /^(week|lines|ledgers|deals|zoho|cash)$/.test(v) && !TRY ? v : TRY ? 'sort' : 'week'; } catch (e) { return TRY ? 'sort' : 'week'; } })(), q: '', person: '', deal: '', lim: 150, zt: {} };
 var NV_CATS = [
   ['sale', 'Sale (goods · Uploadify by hand)', 'in'], ['buy', 'Purchase (goods · Uploadify by hand)', 'out'],
   ['deal', 'Zoho deal (broker)', ''], ['person', 'Person ledger (loan, money held, paid for them)', ''],
   ['exp', 'Expense', 'out'], ['tax', 'Tax', 'out'], ['trf', 'Transfer between own accounts', ''],
-  ['own', 'Owner / personal', ''], ['card', 'Credit card payment', 'out'], ['oth', 'Other income / refund', 'in']
+  ['own', 'Owner / personal', ''], ['card', 'Credit card payment', 'out'], ['oth', 'Other income / refund', 'in'],
+  ['cashw', 'Cash taken out, to Rokar', 'out'], ['back', 'Bounced check or customer refund', 'out'], ['pay', 'Platform payout (1stDibs, Shopify…)', 'in'], ['melt', 'Melt lot', '']
 ];
 var NV_MAP = { sale: 'Sales', buy: 'Bills', exp: 'Expenses', tax: 'Taxes', trf: 'Transfers', own: 'Owner / personal', card: 'Credit card payments', oth: 'Other income / refunds' };
 var NV_PTYPES = [ // what happened → [category, type]; filtered by the line's direction
@@ -1491,6 +1560,10 @@ var NV_PTYPES = [ // what happened → [category, type]; filtered by the line's 
 function nvKey(r){
   if (!r.category) return '';
   if (r.type === 'Broker deal') return 'deal';
+  if (r.type === 'Melt lot') return 'melt';
+  if (r.type === 'Platform payout' && r.dir !== 'out') return 'pay';
+  if (r.category === 'Transfers' && r.type === 'To cash register' && r.dir === 'out' && r.account !== 'CASH') return 'cashw';
+  if (r.category === 'Sales' && r.dir === 'out') return 'back';
   if (r.category === 'Loans' || r.category === 'Paid for others') return 'person';
   if (r.category === 'Sales') return 'sale'; if (r.category === 'Bills') return 'buy';
   for (var k in NV_MAP) if (NV_MAP[k] === r.category) return k;
@@ -1505,7 +1578,7 @@ function nvWeekChecks(){
   var counts = rows.filter(function(r){ return r.account === 'CASH' && r.type === 'Cash count'; }).map(function(r){ return r.date; }).sort();
   var last = counts[counts.length - 1] || '', wk = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
   var mism = nvLedgers().filter(function(x){ return x.upl.length && x.reg.length; }).length;
-  var zl = nvzLists(), zp = zl.post.length, zc = zl.check.length;
+  var zl = nvzLists(), zp = zl.post.length + zl.hand.length, zc = zl.check.length;
   return [
     { ok: !todo, t: todo ? todo + ' line(s) to sort' : 'All lines sorted', go: 'lines' },
     { ok: last >= wk, t: last ? 'Rokar last counted ' + last : 'Count the Rokar', go: 'cash' },
@@ -1518,7 +1591,7 @@ function nvWeekChecks(){
 function nvLedgers(){ return (S.people && S.pay) ? ppBuild(true).filter(function(x){ return !/^(no name|—|-)?$/i.test(String(x.name || '').trim()) && (x.status !== 'closed' || Math.abs(x.total) >= 0.005); }) : []; }  // nameless old Uploadify docs were written off
 function nvDeals(){
   var by = {};
-  S.rows.forEach(function(r){ if (r.status === 'void' || r.type !== 'Broker deal') return;
+  allRows().forEach(function(r){ if (r.status === 'void' || r.type !== 'Broker deal') return;
     var k = (r.ref || '').trim() || (r.party || 'Unnamed deal');
     var d = by[k] = by[k] || { name: k, got: 0, paid: 0, rows: [], zoho: 0 };
     if (r.dir === 'in') d.got += Number(r.amount); else d.paid += Number(r.amount);
@@ -1531,17 +1604,17 @@ function nvRow(r){
   var k = nvKey(r), lbl = !r.category || r.review === '1' ? '<span class="pill r">to sort</span>' :
     '<span class="pill' + (k === 'deal' ? ' b' : k === 'sale' ? ' s' : '') + '">' + esc(k === 'deal' ? 'Deal · ' + ((r.ref || '').trim() || r.party || '') : k === 'person' ? (r.party || '?') + ' · ' + r.type : r.category + (r.type ? ' · ' + r.type : '')) + '</span>';
   var extra = (nvUplHand(r) ? ' <span class="pill r">Uploadify by hand</span>' : '') + (nvClaude(r) ? ' <span class="pill r">for Claude</span>' : '') + (/Shivansh/.test(r.notes || '') ? ' <span class="pill">→ Shivansh</span>' : '');
-  return '<button type="button" class="nvr" data-nv="line" data-id="' + esc(r.id) + '"><span class="d">' + esc(r.date) + '</span><span><span class="w">' + esc(r.party || r.description || '—') + '</span><br><span class="small muted">' + esc(short(r.account)) + ' · </span>' + lbl + extra + '</span><span class="a ' + r.dir + '">' + money(signed(r), 1) + '</span></button>';
+  return '<button type="button" class="nvr" data-nv="line" data-id="' + esc(r.id) + '"><span class="d">' + esc(r.date) + '</span><span><span class="w">' + esc(sgName(r) || r.description || '—') + '</span><br><span class="small muted">' + esc(short(r.account)) + ' · </span>' + lbl + extra + '</span><span class="a ' + r.dir + '">' + money(signed(r), 1) + '</span></button>';
 }
 function nvFind(list, fields){ var q = NV.q.toLowerCase().replace(/[$,]/g, '').trim(); if (!q) return list; var w = q.split(/\s+/);
   return list.filter(function(r){ var t = fields(r).toLowerCase().replace(/[$,]/g, ''); return w.every(function(x){ return t.indexOf(x) >= 0; }); }); }
 VIEWS.simple = function(){
   if (!S.people) loadPeople();
   var subs = NV_SUBS;
-  var todo = S.rows.filter(nvTodo).length, zn = nvzLists().post.length;
+  var todo = S.rows.filter(nvTodo).length, zl0 = nvzLists(), zn = zl0.post.length + zl0.hand.length;
   var head = NEWMODE ? '' : '<div class="nvnav">' + subs.map(function(s){ var n = s[0] === 'lines' ? todo : s[0] === 'zoho' ? zn : 0; return '<button type="button" data-nv="sub" data-v="' + s[0] + '"' + (NV.v === s[0] ? ' class="on"' : '') + '>' + s[1] + (n ? ' <span class="badge">' + n + '</span>' : '') + '</button>'; }).join('') + '</div>';
-  var find = NV.v === 'lines' || NV.v === 'ledgers' || NV.v === 'deals' ? '<input class="nvq" id="nv-q" type="search" placeholder="' + (NV.v === 'ledgers' ? 'Find a person, or anything in their entries: name, amount, bank note, invoice #…' : 'Find: name, amount, deal…') + '" value="' + esc(NV.q) + '">' : '';
-  return '<div class="nv">' + head + find + ({ week: nvWeek, lines: nvLines, ledgers: nvLedgerView, deals: nvDealView, zoho: nvZohoView, cash: function(){ return VIEWS.cash(); } })[NV.v]() + '</div>';
+  var find = /^(lines|ledgers|deals|sort|rec)$/.test(NV.v) ? '<input class="nvq" id="nv-q" type="search" placeholder="' + (NV.v === 'ledgers' ? 'Find a person, or anything in their entries: name, amount, bank note, invoice #…' : 'Find: name, amount, deal…') + '" value="' + esc(NV.q) + '">' : '';
+  return '<div class="nv">' + head + (TRY && /^(rec|deals|zoho)$/.test(NV.v) ? sgRecChips(zn) : '') + find + ({ week: nvWeek, lines: nvLines, sort: sgView, rec: sgRecView, ledgers: nvLedgerView, deals: nvDealView, zoho: nvZohoView, cash: function(){ return VIEWS.cash(); } })[NV.v]() + '</div>';
 };
 function nvWeek(){
   return '<div class="card">' + nvWeekChecks().map(function(c){ return '<div class="nvck"><i style="background:' + (c.ok ? 'var(--ok,#1a7f4b)' : 'var(--gold)') + '"></i><span>' + esc(c.t) + '</span>' + (c.ok && c.go !== 'ledgers' ? '' : '<button type="button" class="btn ghost sm" data-nv="sub" data-v="' + c.go + '"' + (c.f ? ' data-f="' + c.f + '"' : '') + '>Open</button>') + '</div>'; }).join('') + '</div>' +
@@ -1559,39 +1632,66 @@ function nvLines(){
     (list.length - todo.length > NV.lim ? '<button type="button" class="btn ghost full" data-nv="more">Show more</button>' : '');
 }
 function nvPanel(r){
-  var k = NV.pk != null ? NV.pk : (nvTodo(r) ? '' : nvKey(r));
+  if (sgName(r) !== r.party) r = Object.assign({}, r, { party: sgName(r) });
+  var k = NV.pk != null ? NV.pk : nvKey(r), hint = NV.pk == null && k && nvTodo(r);   // to sort: starts on the app's suggestion
   var cats = NV_CATS.filter(function(c){ return !c[2] || c[2] === r.dir || c[0] === k; });
   var people = (S.people || []).map(function(p){ return p.name; });
   var ptypes = NV_PTYPES.filter(function(p){ return C.LOAN_DIR[p[2]] === r.dir; });
   var plain = NV_MAP[k], cur = r.category === plain ? r.type : '';
   var h = '<h3>' + esc(r.party || r.description || 'Line') + '</h3><div class="small muted">' + esc(r.date) + ' · ' + esc(short(r.account)) + ' · <b class="' + r.dir + '">' + money(signed(r), 1) + '</b></div>' +
     (r.description && r.description !== r.party ? '<div class="small muted" style="margin-top:4px">' + esc(r.description) + '</div>' : '') +
-    '<label for="nv-c">Category</label><select id="nv-c" data-nv-chg="cat"><option value="">Choose…</option>' + cats.map(function(c){ return '<option value="' + c[0] + '"' + (c[0] === k ? ' selected' : '') + '>' + esc(c[1]) + '</option>'; }).join('') + '</select>';
+    '<label for="nv-c">Category</label><select id="nv-c" data-nv-chg="cat"><option value="">Choose…</option>' + cats.map(function(c){ return '<option value="' + c[0] + '"' + (c[0] === k ? ' selected' : '') + '>' + esc(c[1]) + '</option>'; }).join('') + '</select>' + (hint ? '<div class="small muted" style="margin-top:4px">Suggested' + (nvWhy(r) ? ': ' + esc(nvWhy(r)) : '') + '. Change it if it’s wrong.</div>' : '');
   if (k === 'person') h += '<label for="nv-p">Person</label><input id="nv-p" list="nv-pl" value="' + esc(r.party || '') + '"><datalist id="nv-pl">' + people.map(function(n){ return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
-    '<label for="nv-t">What happened</label><select id="nv-t">' + ptypes.map(function(p){ return '<option value="' + esc(p[1] + '|' + p[2]) + '"' + (r.type === p[2] ? ' selected' : '') + '>' + esc(p[0]) + '</option>'; }).join('') + '</select>' +
+    '<label for="nv-t">What happened</label><select id="nv-t">' + (ptypes.some(function(p){ return p[2] === r.type; }) ? '' : '<option value="">Choose…</option>') + ptypes.map(function(p){ return '<option value="' + esc(p[1] + '|' + p[2]) + '"' + (r.type === p[2] ? ' selected' : '') + '>' + esc(p[0]) + '</option>'; }).join('') + '</select>' +
     '<label for="nv-u">Uploadify invoice # (optional note)</label><input id="nv-u" value="' + esc(r.ref || '') + '" placeholder="e.g. #10489">';
   else if (k === 'deal') h += '<label for="nv-d">Deal name</label><input id="nv-d" list="nv-dl" value="' + esc(r.ref || '') + '" placeholder="e.g. Sapphire ring · Sully / Nally"><datalist id="nv-dl">' + nvDeals().map(function(d){ return '<option value="' + esc(d.name) + '">'; }).join('') + '</datalist>' +
     '<label for="nv-p">' + (r.dir === 'in' ? 'Buyer' : 'Seller') + '</label><input id="nv-p" value="' + esc(r.party || '') + '">';
   else if (k === 'sale' || k === 'buy') h += '<label for="nv-p">' + (k === 'sale' ? 'Customer' : 'Vendor') + '</label><input id="nv-p" value="' + esc(r.party || '') + '">' +
     '<label for="nv-u">Uploadify ' + (k === 'sale' ? 'invoice' : 'purchase') + ' # (optional)</label><input id="nv-u" value="' + esc(r.ref || '') + '">' +
     '<label class="nvchk"><input type="checkbox" id="nv-done"' + (r.uploadify === 'recorded' || r.uploadify === 'hand' ? ' checked' : '') + '> Done in Uploadify</label>';
+  else if (k === 'back') h += '<label for="nv-t">What was it</label><select id="nv-t">' + ['Returned deposit', 'Customer refund'].map(function(t){ return '<option value="' + t + '"' + (r.type === t ? ' selected' : '') + '>' + (t === 'Returned deposit' ? 'Their check bounced' : 'We refunded a customer') + '</option>'; }).join('') + '</select><label for="nv-p">Customer</label><input id="nv-p" value="' + esc(r.party || '') + '">' +
+    '<label for="nv-u">Uploadify invoice # (optional)</label><input id="nv-u" value="' + esc(r.ref || '') + '"><label class="nvchk"><input type="checkbox" id="nv-done"' + (r.uploadify === 'recorded' || r.uploadify === 'hand' ? ' checked' : '') + '> Done in Uploadify</label>';
+  else if (k === 'melt') h += '<label for="nv-p">' + (r.dir === 'in' ? 'Refinery' : 'Paid to') + '</label><input id="nv-p" value="' + esc(r.party || '') + '"><label for="nv-u">Lot #</label><input id="nv-u" value="' + esc(r.ref || '') + '">';
+  else if (k === 'pay') h += '<label for="nv-p">Platform</label><input id="nv-p" value="' + esc(r.party || '') + '">';
+  else if (k === 'cashw') h += '<div class="small muted" style="margin-top:8px">The same amount goes into Rokar.</div>';
   else if (plain) h += '<label for="nv-t">Type</label>' + typeSelect('nv-t', plain, cur || defType(plain)) + '<label for="nv-p">Name</label><input id="nv-p" value="' + esc(r.party || '') + '">';
-  h += '<label for="nv-n">Notes</label><textarea id="nv-n" rows="2" placeholder="optional">' + esc(C.withZoho(r.notes, '')) + '</textarea>' +
+  h += '<label for="nv-n">Notes</label><textarea id="nv-n" rows="2" placeholder="optional">' + esc(C.withZoho(noSug(r.notes), '')) + '</textarea>' +
     '<label for="nv-cmd">Command (optional)</label><input id="nv-cmd" placeholder="S: …   Z: …   C: …"><div class="small muted">S: task for Shivansh · Z: tick it for the Zoho prompt (add words for Claude after Z:) · C: waits for Claude</div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button type="button" class="btn" data-nv="save" data-id="' + esc(r.id) + '">Save</button><button type="button" class="btn ghost" data-act="edit" data-id="' + esc(r.id) + '">Full editor</button><button type="button" class="btn ghost" data-act="close">Close</button></div>';
   return h;
 }
+function nvWhy(r){ var m = String(r.notes || '').match(/^\s*Suggested:\s*([^·]*)/); return m ? m[1].trim().replace(/[.]$/, '') : ''; }
+/* One place that turns a choice into what gets saved, so every way of sorting records the same thing.
+   k = category key, f = { party, type, ref, deal, done, hasDone }, r = the line (or a stand-in for a group). Returns the change, or a sentence saying what is missing. */
+function nvPatch(k, f, r){
+  var p = {};
+  if (k === 'person') { var pt = NV_PTYPES.filter(function(x){ return x[2] === f.type; })[0];
+    if (!f.party) return 'Who is it?'; if (!pt || C.LOAN_DIR[pt[2]] !== r.dir) return 'Choose what happened';
+    p.category = pt[1]; p.type = pt[2]; p.party = f.party; if (f.ref != null) p.ref = f.ref; return p; }
+  if (k === 'deal') { if (!f.deal) return 'Name the deal'; p.category = r.dir === 'in' ? 'Sales' : 'Bills'; p.type = 'Broker deal'; p.ref = f.deal; if (f.party != null) p.party = f.party; p.uploadify = ''; return p; }
+  if (k === 'cashw') { p.category = 'Transfers'; p.type = 'To cash register'; return p; }
+  if (k === 'melt' || k === 'pay') { p.category = r.dir === 'in' ? 'Sales' : 'Bills'; p.type = k === 'melt' ? 'Melt lot' : 'Platform payout'; p.uploadify = ''; if (f.party) p.party = f.party; if (k === 'melt' && f.ref != null) p.ref = f.ref; return p; }
+  if (k === 'sale' || k === 'buy' || k === 'back') {
+    var cat = k === 'buy' ? 'Bills' : 'Sales', plain = r.category === cat && C.ZOHO_ONLY_TYPES.indexOf(r.type) < 0 && r.type !== 'Platform payout' ? r.type : '';
+    p.category = cat;
+    p.type = k === 'back' ? (f.type === 'Customer refund' ? f.type : 'Returned deposit') : k === 'sale' ? (plain && !/^(Returned deposit|Customer refund)$/.test(plain) ? plain : 'Sales receipt') : plain || 'Supplier invoice';
+    if (f.party != null) p.party = f.party; if (f.ref != null) p.ref = f.ref;
+    if (f.done) p.uploadify = 'recorded'; else if (!/^bill_/.test(r.uploadify || '')) p.uploadify = 'to_record';
+    return p; }
+  if (!NV_MAP[k]) return 'Choose a category';
+  p.category = NV_MAP[k]; p.type = f.type || defType(p.category); if (f.party) p.party = f.party;
+  return p;
+}
 function nvSave(b, r){
   var k = ($('nv-c') || {}).value; if (!k) return toast('Choose a category', 1);
   var p = { review: '' }, v = function(id){ return (($(id) || {}).value || '').trim(); };
-  if (k === 'person') { var t = v('nv-t').split('|'); if (!v('nv-p')) return toast('Who is it?', 1); p.category = t[0]; p.type = t[1]; p.party = v('nv-p'); p.ref = v('nv-u'); }
-  else if (k === 'deal') { if (!v('nv-d')) return toast('Name the deal', 1); p.category = r.dir === 'in' ? 'Sales' : 'Bills'; p.type = 'Broker deal'; p.ref = v('nv-d'); p.party = v('nv-p'); p.uploadify = ''; }
-  else if (k === 'sale' || k === 'buy') { p.category = k === 'sale' ? 'Sales' : 'Bills'; p.type = k === 'sale' ? (r.category === 'Sales' && r.type !== 'Broker deal' ? r.type : 'Sales receipt') : (r.category === 'Bills' && r.type !== 'Broker deal' ? r.type : 'Supplier invoice');
-    p.party = v('nv-p'); p.ref = v('nv-u'); p.uploadify = ($('nv-done') || {}).checked ? 'recorded' : 'to_record'; }
-  else { p.category = NV_MAP[k]; p.type = v('nv-t') || defType(p.category); if (v('nv-p')) p.party = v('nv-p'); }
+  var made = nvPatch(k, { party: v('nv-p'), type: k === 'person' ? v('nv-t').split('|')[1] : v('nv-t'), ref: v('nv-u'), deal: v('nv-d'), done: !!($('nv-done') || {}).checked, hasDone: !!$('nv-done') }, r);
+  if (typeof made === 'string') return toast(made, 1);
+  Object.keys(made).forEach(function(x){ p[x] = made[x]; });
   var cmd = v('nv-cmd'), c0 = cmd.charAt(0).toUpperCase(), body = cmd.replace(/^[a-z]\s*:\s*/i, '').trim();
   if (cmd && !/^[scz]\s*:/i.test(cmd)) return toast('Commands start with S:, Z: or C:. For a note, use the Notes box.', 1);
-  var notes = $('nv-n') ? C.withZoho(v('nv-n'), C.zohoStatus(r.notes)) : String(r.notes || '');   // the Zoho status stays as it was
+  if (/^s\s*:/i.test(cmd) && !C.needsUploadify(p.category, p.type)) return toast('S: asks Shivansh to enter it in Uploadify, and this one doesn’t go there. Use C: to leave a note for Claude.', 1);
+  var notes = $('nv-n') ? C.withZoho(v('nv-n'), C.zohoStatus(noSug(r.notes))) : String(r.notes || '');   // the Zoho status stays as it was
   if (notes !== String(r.notes || '')) { if (notes.length > 600) return toast('Notes are too long (600 characters max)', 1); p.notes = notes; }
   if (/^c\s*:/i.test(cmd)) p.notes = (notes.replace(/\s*·?\s*\[For Claude\][^·]*/g, '') + ' · [For Claude] ' + (body || 'please check')).replace(/^\s*·\s*/, '').slice(0, 590);
   var zr = { category: p.category, type: p.type, date: r.date, status: r.status, uploadify: p.uploadify != null ? p.uploadify : r.uploadify, notes: r.notes };
@@ -1603,14 +1703,17 @@ function nvSave(b, r){
   b.disabled = true; b.textContent = 'Saving…';
   call('update', [r.id], p).then(function(res){
     upsert(res); NV.pk = null;
+    return cashMirror(r, p);                         // cash taken out ↔ Rokar
+  }).then(function(){
     if (/^s\s*:/i.test(cmd)) return call('askShivansh', r.id, JR.token(), body).then(function(){ closeSheet(); load(S.year); toast('Saved · task sent to Shivansh'); });
     if (/^z\s*:/i.test(cmd)) { closeSheet(); NV.v = 'zoho'; var nr = S.rows.filter(function(x){ return x.id === r.id; })[0] || r;
       if (acct(nr.account).zoho) NV.zt[r.id] = 1; render();
-      return toast(acct(nr.account).zoho ? 'Saved · ticked in Zoho. Tap Copy Zoho prompt when ready.' : 'Saved · set the Zoho account for ' + aname(nr.account) + ' on the Accounts tab before it can go in the prompt', !acct(nr.account).zoho); }
-    closeSheet(); if (/^(Loans|Paid for others)$/.test(p.category)) load(S.year); else render(); toast(c0 === 'C' ? 'Saved · waiting for Claude' : 'Saved');
+      return toast(acct(nr.account).zoho ? 'Saved · ticked in Zoho. Tap Copy Zoho prompt when ready.' : 'Saved · set the Zoho account for ' + aname(nr.account) + ' (Zoho section → Set Zoho accounts) before it can go in the prompt', !acct(nr.account).zoho); }
+    closeSheet(); render(); toast(c0 === 'C' ? 'Saved · waiting for Claude' : 'Saved');
   }).catch(function(e){ b.disabled = false; b.textContent = 'Save'; toast(e.message, 1); });
 }
 function nvLedgerView(){
+  if (S.pay.err && !S.pay.ok) return '<div class="msg bad">Couldn’t load the Uploadify list, so the balances would be wrong: ' + esc(S.pay.err) + '</div><button type="button" class="btn" data-nv="again">Try again</button>';
   if (!S.people || !S.pay.ok) return '<div class="loading">Loading ledgers…</div>';
   var all = nvLedgers(), list = nvFind(all, function(x){ return [x.name, x.keys.join(' '), x.total].concat(x.reg.map(function(r){ return [r.date, r.amount, r.type, r.party, r.description, r.notes, r.ref].join(' '); }), x.upl.map(function(u){ return [u.number, u.party, u.contact, u.due, u.total].join(' '); })).join(' '); }).sort(function(a, b){ return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }); });
   var owed = 0, owe = 0; all.forEach(function(x){ if (x.status === 'internal') return; if (x.total > 0) owed += x.total; else owe -= x.total; });
@@ -1631,10 +1734,11 @@ function nvLedgerView(){
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn" data-act="add" data-kind="others" data-party="' + esc(x.name) + '">+ Money entry</button><button type="button" class="btn ghost" data-act="add" data-kind="loan" data-party="' + esc(x.name) + '">+ Loan entry</button></div>';
   }
   return '<div class="stats"><div class="stat"><div class="l">Owed to you / held for you</div><div class="n in">' + money(owed) + '</div></div><div class="stat"><div class="l">You owe / hold for others</div><div class="n out">' + money(owe) + '</div></div></div>' +
-    '<div class="small muted" style="margin-bottom:8px">Internal India/USA accounts are not in these totals.</div>' +
+    '<div class="small muted" style="margin-bottom:8px">Internal India/USA accounts are not in these totals. Uploadify amounts are as of ' + esc(S.pay.refreshed || '—') + '. <button type="button" class="btn ghost sm" data-act="pvRefresh">Refresh from Uploadify</button></div>' +
     left + '<div>' + (right || '<div class="small muted">' + (NV.q ? 'Nothing found for “' + esc(NV.q) + '”.' : 'No one yet.') + '</div>') + '</div>';
 }
 function nvDealView(){
+  loadOld();                                          // a deal can start in December and finish in January
   var all = nvDeals(), list = nvFind(all, function(d){ return d.name + ' ' + d.got + ' ' + d.paid + ' ' + d.rows.map(function(r){ return r.party; }).join(' '); });
   if (!NV.deal || !all.some(function(d){ return d.name === NV.deal; })) NV.deal = (list[0] || {}).name || '';
   var d = all.filter(function(x){ return x.name === NV.deal; })[0];
@@ -1643,7 +1747,8 @@ function nvDealView(){
     '<table class="nvt" style="margin-top:10px"><tbody><tr><td>Received from buyer</td><td class="num in">' + money(d.got) + '</td></tr><tr><td>Paid to seller</td><td class="num out">' + money(d.paid) + '</td></tr><tr><td><b>Commission so far</b></td><td class="num"><b>' + money(d.comm) + '</b></td></tr><tr><td>In Zoho</td><td class="num">' + d.zoho + ' of ' + d.rows.length + ' lines</td></tr></tbody></table>' +
     '<h3 class="nvh">Lines in this deal</h3><div class="card nvlist">' + d.rows.map(nvRow).join('') + '</div>' +
     '<div class="small muted">Open until there’s money in from the buyer, money out to the seller, and every line is in Zoho. Post its lines from the <b>Zoho</b> section (or type <b>Z:</b> on a line to tick it there).</div>' : '';
-  return '<div class="small muted" style="margin-bottom:8px">Broker deals: not your stock, so not Uploadify. To add a line to a deal, sort it as <b>Zoho deal</b> and give it the deal name.</div>' +
+  return (S.oldWait ? '<div class="small muted" style="margin-bottom:8px">Checking the year before and after…</div>' : S.oldErr ? '<div class="msg warn">Couldn’t load the year before, so a deal that runs over New Year may look incomplete. Tap Refresh.</div>' : '') +
+    '<div class="small muted" style="margin-bottom:8px">Broker deals: not your stock, so not Uploadify. To add a line to a deal, sort it as <b>Zoho deal</b> and give it the deal name.</div>' +
     (all.length ? '<div class="nvtwo">' + left + '<div>' + right + '</div></div>' : '<div class="msg info">No broker deals yet.</div>');
 }
 /* ---------- ✦ New view → Zoho: copy one prompt for a Claude chat that has Zoho Books ----------
@@ -1658,14 +1763,16 @@ var ZOHO_EXP_MAP = 'Software & subscriptions → IT and Internet Expenses; Trave
   'Accounting / professional fees → Consultant Expense; Photography → Photography; anything else → Other Expenses (say which you used)';
 function nvzCopied(r){ var m = String(r.notes || '').match(/Zoho prompt copied \d{4}-\d\d-\d\d/g); return m ? m[m.length - 1].slice(-10) : ''; }
 function nvzSent(r){ return nvzCopied(r) || zAsked(r); }      // zAsked = stamp from the old auto-send
-function nvzLine(r){ return r.status !== 'void' && !!zKind(r) && !C.needsUploadify(r.category, r.type) && r.uploadify !== 'to_record' && r.uploadify !== 'recorded' && !/^bill_/.test(r.uploadify || ''); }
+/* Goes to Zoho, but the prompt can't post it (transfers, loans, taxes, owner, money for others, payouts, melt lots): listed to record by hand. The Rokar half of a cash withdrawal is the same transfer, so only the bank half is listed. */
+function nvzHand(r){ return r.status !== 'void' && !nvTodo(r) && C.needsZoho(r.category) && !zKind(r) && !C.needsUploadify(r.category, r.type) && !/^bill_/.test(r.uploadify || '') && !(r.account === 'CASH' && r.type === 'To cash register'); }
+function nvzLine(r){ return !nvTodo(r) && r.status !== 'void' && !!zKind(r) && !C.needsUploadify(r.category, r.type) && r.uploadify !== 'to_record' && r.uploadify !== 'recorded' && !/^bill_/.test(r.uploadify || ''); }
 function nvzLists(){
-  var o = { post: [], check: [], done: [], before: [] };
-  S.rows.forEach(function(r){ if (!nvzLine(r)) return; var rec = C.zohoStatus(r.notes) === 'recorded';
+  var o = { post: [], check: [], done: [], before: [], hand: [] };
+  S.rows.forEach(function(r){ var hand = nvzHand(r); if (!hand && !nvzLine(r)) return; var rec = C.zohoStatus(r.notes) === 'recorded';
     if (r.date < ZOHO_START) { if (!rec) o.before.push(r); }
-    else if (rec) o.done.push(r); else if (nvzSent(r)) o.check.push(r); else o.post.push(r); });
+    else if (rec) o.done.push(r); else if (hand) o.hand.push(r); else if (nvzSent(r)) o.check.push(r); else o.post.push(r); });
   var up = function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.id < b.id ? -1 : 1); };
-  o.post.sort(up); o.check.sort(up); o.before.sort(up); o.done.sort(function(a, b){ return up(b, a); });
+  o.post.sort(up); o.hand.sort(up); o.check.sort(up); o.before.sort(up); o.done.sort(function(a, b){ return up(b, a); });
   return o;
 }
 function nvzTicked(){ var l = nvzLists(), ok = {}; l.post.concat(l.check).forEach(function(r){ ok[r.id] = r; });
@@ -1674,25 +1781,27 @@ function nvzTicked(){ var l = nvzLists(), ok = {}; l.post.concat(l.check).forEac
 function nvzCount(){ var n = nvzTicked().length, el = $('nvz-n'), bt = $('nvz-copy');
   if (el) el.textContent = n ? n + ' ticked' + (n > NVZ_MAX ? ' · at most ' + NVZ_MAX + ' at a time' : '') : 'Nothing ticked';
   if (bt) bt.disabled = !n || n > NVZ_MAX; }
-function nvzKindTxt(r){ return zKind(r) === 'broker' ? 'Broker deal · ' + (r.dir === 'in' ? 'invoice to the buyer' : 'bill from the seller') : 'Expense · ' + (r.type || 'Other'); }
+function nvzKindTxt(r){ return zKind(r) === 'broker' ? 'Broker deal · ' + (r.dir === 'in' ? 'invoice to the buyer' : 'bill from the seller') : zKind(r) === 'expense' ? 'Expense · ' + (r.type || 'Other') : [r.category, r.type].filter(Boolean).join(' · ') + ' → ' + C.goesTo(r.category, r.type).replace(/^Zoho( only)? · /, 'Zoho ').replace(/^Zoho transfer · /, 'Zoho transfer, '); }
 function nvzRow(r, mode){
   var z = acct(r.account).zoho, tick = mode === 'post' || mode === 'check', sent = nvzSent(r);
   return '<div class="nvzr">' + (tick ? '<input type="checkbox" class="nvz-on" data-id="' + esc(r.id) + '"' + (NV.zt[r.id] ? ' checked' : '') + (z ? '' : ' disabled') + ' aria-label="Put this line in the Zoho prompt">' : '<span></span>') +
-    '<button type="button" class="nvzb" data-nv="line" data-id="' + esc(r.id) + '"><span class="w">' + esc(r.party || r.description || '—') + '</span><br><span class="small muted">' + esc(r.date) + ' · ' + esc(short(r.account)) + ' · ' + esc(nvzKindTxt(r)) +
-    (zKind(r) === 'broker' && r.ref ? ' · ' + esc(r.ref) : '') + '</span>' + (z || mode === 'done' || mode === 'before' ? '' : ' <span class="pill r">No Zoho account for ' + esc(aname(r.account)) + '</span>') +
+    '<button type="button" class="nvzb" data-nv="line" data-id="' + esc(r.id) + '"><span class="w">' + esc(sgName(r) || r.description || '—') + '</span><br><span class="small muted">' + esc(r.date) + ' · ' + esc(short(r.account)) + ' · ' + esc(nvzKindTxt(r)) +
+    (zKind(r) === 'broker' && r.ref ? ' · ' + esc(r.ref) : '') + '</span>' + (z || mode === 'done' || mode === 'before' || mode === 'hand' ? '' : ' <span class="pill r">No Zoho account for ' + esc(aname(r.account)) + '</span>') +
     (mode === 'check' ? ' <span class="pill b">' + (nvzCopied(r) ? 'Copied ' + esc(nvzCopied(r)) : 'Sent to Claude ' + esc(sent) + ' (old way)') + '</span>' : '') + (mode === 'done' ? ' <span class="pill s">Recorded</span>' : '') + '</button>' +
     '<span class="a ' + r.dir + '">' + money(signed(r), 1) + '</span>' +
-    (mode === 'check' ? '<button type="button" class="btn ok sm nvzd" data-nv="zdone" data-id="' + esc(r.id) + '">Done, I checked it in Zoho</button>' : '') + '</div>';
+    (mode === 'check' || mode === 'hand' ? '<button type="button" class="btn ' + (mode === 'hand' ? 'ghost' : 'ok') + ' sm nvzd" data-nv="zdone" data-id="' + esc(r.id) + '">' + (mode === 'hand' ? 'Done, it’s in Zoho' : 'Done, I checked it in Zoho') + '</button>' : '') + '</div>';
 }
 function nvZohoView(){
   var l = nvzLists(), tn = nvzTicked().length;
   var miss = {}; l.post.concat(l.check).forEach(function(r){ if (!acct(r.account).zoho) miss[r.account] = aname(r.account); });
   var mk = Object.keys(miss);
   var none = function(t){ return '<div class="small muted" style="padding:8px 2px">' + t + '</div>'; };
-  return '<div class="msg info">Expenses and broker deals go straight to Zoho. Tick lines, tap <b>Copy Zoho prompt</b>, and paste it into a Claude chat that has Zoho Books connected. After you check each one in Zoho, tap <b>Done, I checked it in Zoho</b>. Sales and purchases aren’t here: Shivansh enters them in Uploadify and they sync to Zoho.</div>' +
-    (mk.length ? '<div class="msg warn">No Zoho account name set for ' + mk.map(function(k){ return esc(miss[k]); }).join(', ') + '. Set it on the Accounts tab; until then those lines stay out of the prompt.</div>' : '') +
+  return '<div class="msg info">Expenses and broker deals go straight to Zoho. Tick lines, tap <b>Copy Zoho prompt</b>, and paste it into a Claude chat that has Zoho Books connected. Everything else that belongs in Zoho is under <b>To record by hand</b>. After you check each one in Zoho, tap <b>Done, I checked it in Zoho</b>. Sales and purchases aren’t here: Shivansh enters them in Uploadify and they sync to Zoho.</div>' +
+    (mk.length ? '<div class="msg warn">No Zoho account name set for ' + mk.map(function(k){ return esc(miss[k]); }).join(', ') + '. Until it’s set, those lines stay out of the prompt. <button type="button" class="btn ghost sm" data-tab="accounts">Set Zoho accounts</button></div>' : '') +
     '<div class="nvzbar"><button type="button" class="btn" id="nvz-copy" data-nv="zcopy"' + (!tn || tn > NVZ_MAX ? ' disabled' : '') + '>Copy Zoho prompt</button><button type="button" class="btn ghost sm" data-nv="ztick" data-v="1">Tick first ' + NVZ_MAX + '</button><button type="button" class="btn ghost sm" data-nv="ztick" data-v="0">Untick all</button><span class="small muted" id="nvz-n">' + (tn ? tn + ' ticked' + (tn > NVZ_MAX ? ' · at most ' + NVZ_MAX + ' at a time' : '') : 'Nothing ticked') + '</span></div>' +
     '<h3 class="nvh">To post · ' + l.post.length + '</h3><div class="card nvlist">' + (l.post.map(function(r){ return nvzRow(r, 'post'); }).join('') || none(String(today()) < ZOHO_START ? 'Nothing yet. Posting starts with lines dated Jan 1, 2027.' : 'Nothing to post.')) + '</div>' +
+    '<h3 class="nvh">To record by hand · ' + l.hand.length + '</h3><div class="card nvlist">' + (l.hand.map(function(r){ return nvzRow(r, 'hand'); }).join('') || none(String(today()) < ZOHO_START ? 'Nothing yet. Starts with lines dated Jan 1, 2027.' : 'Nothing to record.')) + '</div>' +
+    '<div class="small muted">Transfers, loans, taxes, owner money, money for others, payouts and melt lots. The copied prompt can’t post these, so enter them in Zoho and tap Done.</div>' +
     '<h3 class="nvh">Copied, to check · ' + l.check.length + '</h3><div class="card nvlist">' + (l.check.map(function(r){ return nvzRow(r, 'check'); }).join('') || none('Nothing waiting for a check.')) + '</div>' +
     '<div class="small muted">Need to send a copied line again? Tick it here too and copy a new prompt. Claude checks Zoho for duplicates first.</div>' +
     '<h3 class="nvh">Done · ' + l.done.length + '</h3><div class="card nvlist">' + (l.done.slice(0, 100).map(function(r){ return nvzRow(r, 'done'); }).join('') || none('None yet.')) + '</div>' +
@@ -1749,7 +1858,7 @@ function nvzAct(a, b){
   if (!rows.length) return toast('Tick at least one line', 1);
   if (rows.length > NVZ_MAX) return toast('At most ' + NVZ_MAX + ' lines in one prompt. Untick ' + (rows.length - NVZ_MAX) + '.', 1);
   var left = rows.filter(function(r){ return !acct(r.account).zoho; }); rows = rows.filter(function(r){ return acct(r.account).zoho; });
-  if (left.length) toast('Left out ' + left.length + ' line(s): no Zoho account name for ' + left.map(function(r){ return aname(r.account); }).filter(function(v, i, s){ return s.indexOf(v) === i; }).join(', ') + ' (Accounts tab)', 1);
+  if (left.length) toast('Left out ' + left.length + ' line(s): no Zoho account name for ' + left.map(function(r){ return aname(r.account); }).filter(function(v, i, s){ return s.indexOf(v) === i; }).join(', '), 1);
   if (!rows.length) return;
   var t = nvzPrompt(rows); NV.lastPrompt = t; b.disabled = true;
   (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(t) : Promise.reject()).then(function(){ return nvzStamp(rows); }, function(){
@@ -1762,12 +1871,14 @@ function nvzAct(a, b){
 document.addEventListener('click', function(e){
   var b = e.target.closest('[data-nv]'); if (!b) return;
   var a = b.getAttribute('data-nv');
-  if (a === 'sub') { S.tab = 'simple'; NV.v = b.getAttribute('data-v'); if (NEWMODE) try { localStorage.setItem('jrr_nv', NV.v); } catch (x) {} if (b.hasAttribute('data-f')) NV.f = b.getAttribute('data-f'); else if (NV.v !== 'lines') NV.f = ''; NV.q = ''; NV.lim = 150; render(); return; }
+  if (sgClick(a, b)) return;
+  if (a === 'again') { S.pay.err = ''; render(); loadPay(); loadPeople(); return; }
+  if (a === 'sub') { closeSheet(); S.tab = 'simple'; NV.v = b.getAttribute('data-v'); if (TRY && NV.v === 'lines') NV.v = b.getAttribute('data-f') ? 'rec' : 'sort'; if (NEWMODE && !TRY) try { localStorage.setItem('jrr_nv', NV.v); } catch (x) {} if (b.hasAttribute('data-f')) NV.f = b.getAttribute('data-f'); else if (NV.v !== 'lines') NV.f = ''; if (TRY) { NV.g = null; NV.dr = null; } NV.q = ''; NV.lim = 150; render(); return; }
   if (a === 'more') { NV.lim += 300; render(); return; }
   if (/^z(copy|tick|stamp|done)$/.test(a)) return nvzAct(a, b);
   if (a === 'person' || a === 'deal') { if (a === 'person') NV.person = b.getAttribute('data-p'); else NV.deal = b.getAttribute('data-d'); render();
     if (innerWidth <= 800) { var t = document.querySelector('.nvtwo'); if (t) t.scrollIntoView({ block: 'start' }); } return; }
-  var r = S.rows.filter(function(x){ return x.id === b.getAttribute('data-id'); })[0]; if (!r) return;
+  var r = rowById(b.getAttribute('data-id')); if (!r) return;
   if (a === 'line') { NV.pk = null; NV.line = r.id; openSheet(nvPanel(r)); return; }
   if (a === 'save') nvSave(b, r);
 });
@@ -1775,13 +1886,248 @@ document.addEventListener('change', function(e){
   if (e.target.classList.contains('nvz-on')) { var zid = e.target.getAttribute('data-id'); if (e.target.checked) NV.zt[zid] = 1; else delete NV.zt[zid]; nvzCount(); return; }
   if (e.target.getAttribute('data-nv-chg') === 'person') { NV.person = e.target.value; render(); return; }
   if (e.target.getAttribute('data-nv-chg') !== 'cat') return;
-  var r = S.rows.filter(function(x){ return x.id === NV.line; })[0]; if (!r) return;
+  var r = rowById(NV.line); if (!r) return;
   var keepN = ($('nv-n') || {}).value, keepC = ($('nv-cmd') || {}).value;
   NV.pk = e.target.value; var box = document.querySelector('#sheet .box'); if (box) box.innerHTML = nvPanel(r);
   if (keepN != null && $('nv-n')) $('nv-n').value = keepN; if (keepC != null && $('nv-cmd')) $('nv-cmd').value = keepC;
 });
 var nvT; document.addEventListener('input', function(e){ if (e.target.id !== 'nv-q') return; clearTimeout(nvT); var v = e.target.value;
   nvT = setTimeout(function(){ NV.q = v; render(); var q = $('nv-q'); if (q) { q.focus(); q.setSelectionRange(v.length, v.length); } }, 200); });
+
+
+/* ---------- Sort by name (try.html) ----------
+ * The ✦ New view's own lines, grouped by who they're with: pick once, save the group. Checks with no name go one by one.
+ * What a choice records comes from nvPatch, the same as sorting a single line. What's typed lives in NV.dr, so a redraw never loses it. */
+var SG_TABS = [['sort', 'Sort'], ['rec', 'Recorded'], ['ledgers', 'People'], ['cash', 'Rokar']];
+var SG_LBL = { sale: 'Sale', buy: 'Purchase', person: 'Person’s money', exp: 'Expense', trf: 'Transfer', tax: 'Tax', own: 'Owner / personal', card: 'Card payment', oth: 'Other income or refund', deal: 'Broker deal', melt: 'Melt lot', back: 'Bounced check or refund', cashw: 'Cash to Rokar', pay: 'Platform payout' };
+function sgTabs(){
+  var todo = S.rows.filter(nvTodo).length;
+  $('tabs').innerHTML = SG_TABS.map(function(t){ var on = S.tab === 'simple' && (NV.v === t[0] || (t[0] === 'rec' && /^(deals|zoho)$/.test(NV.v)));
+    return '<button type="button" data-nv="sub" data-v="' + t[0] + '"' + (on ? ' class="on" aria-current="page"' : '') + '>' + t[1] + (t[0] === 'sort' && todo ? '<span class="badge">' + todo + '</span>' : '') + '</button>'; }).join('');
+}
+/* A foreign wire saved under the bank's name: use the payee written further along in the bank's text, if there is one */
+function sgName(r){ return nvTodo(r) && C.isBank(r.party) ? C.titleCase(C.counterparty(r.description)) || r.party : r.party; }
+function sgNameless(r){ return /^\s*(check( deposit\b.*| #.*)?|no name|—|-)?\s*$/i.test(r.party || ''); }
+function sgKind(r){ var d = String(r.description || ''); return /RETURNED/i.test(d) ? 'check back' : /check|deposit|draft/i.test(d) ? 'check' : 'check none'; }   // lines the bank gives no name for
+var SG_NONAME = { 'in|check': ['Check deposits', 'Check deposit'], 'out|check': ['Checks you wrote', 'Check'], 'out|check back': ['Checks that bounced', 'Bounced check'], 'in|check back': ['Returned checks', 'Returned check'], 'in|check none': ['Money in, no name', 'Money in, no name'], 'out|check none': ['Money out, no name', 'Money out, no name'] };
+function sgKey(r){ return r.dir + '|' + (sgNameless(r) ? sgKind(r) : ppNm(sgName(r)) || String(sgName(r)).toLowerCase().trim()); }
+function sgMost(list, f){ var n = {}, best = ''; list.forEach(function(r){ var k = f(r); n[k] = (n[k] || 0) + 1; if (!best || n[k] > n[best]) best = k; }); return best; }
+/* How this name was sorted before, in the same direction. Counts only if it was always the same way. */
+function sgHistory(){
+  var h = {}; allRows().forEach(function(r){ if (r.status === 'void' || nvTodo(r) || !r.category || sgNameless(r)) return; var k = sgKey(r), v = r.category + '|' + r.type;
+    if (!h[k]) h[k] = { v: v, n: 1, r: r }; else if (h[k].v === v) h[k].n++; else h[k].mixed = 1; });
+  return h;
+}
+function sgGroups(){
+  var by = {}, out = [], h = sgHistory();
+  nvFind(S.rows.filter(nvTodo), function(r){ return [r.party, r.description, r.amount, r.ref, short(r.account), r.date].join(' '); }).forEach(function(r){ var k = sgKey(r); if (!by[k]) out.push(by[k] = { key: k, dir: r.dir, rows: [], check: !!SG_NONAME[k] }); by[k].rows.push(r); });
+  out.forEach(function(g){
+    g.rows.sort(function(a, b){ return a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1; });
+    g.sum = r2(g.rows.reduce(function(s, r){ return s + Number(r.amount || 0); }, 0));
+    g.name = g.check ? SG_NONAME[g.key][0] : sgMost(g.rows, sgName);
+    g.bank = !g.check && C.isBank(g.name);                                  // only their bank is named: ask who it was
+    var x = !g.check && !g.bank && h[g.key], s0 = sgSug(g.rows), v0 = s0.category + '|' + s0.type;
+    g.last = !!(x && !x.mixed && x.r.type !== 'Broker deal' && x.r.type !== 'Melt lot' && !(s0.known && x.v !== v0));
+    g.quick = g.last && (x.n > 1 || x.v === v0);                           // one tap only when it was sorted this way more than once, or the bank text says the same
+    g.sug = g.last ? { category: x.r.category, type: x.r.type } : s0;
+    g.sug.k = g.sug.category ? nvKey({ category: g.sug.category, type: g.sug.type, dir: g.dir, account: g.rows[0].account }) : '';
+  });
+  return out.sort(function(a, b){ return (a.check - b.check) || (b.rows.length - a.rows.length) || (b.sum - a.sum) || (a.key < b.key ? -1 : 1); });
+}
+function sgSug(rows){
+  var known = function(r){ return nvWhy(r) ? C.knownName(r.description, r.dir === 'in') : null; }, all = rows.map(known);
+  if (all.length && all.every(function(x){ return x && x.type === all[0].type; })) return { category: all[0].category, type: all[0].type, known: true, why: all[0].why };
+  var m = sgMost(rows, function(r){ return (r.category || '') + '|' + (r.type || ''); }).split('|'); return { category: m[0], type: m[1] };
+}
+function sgShown(){ var f = NV.sf || 'all'; return sgGroups().filter(function(g){ return f === 'check' ? g.check && !/none$/.test(g.key) : f === 'all' ? true : g.dir === f; }); }
+/* the lines the open card is about: a whole group, or one check at a time */
+function sgLines(g){ if (!g.check) return g.rows; var c = g.rows.filter(function(r){ return r.id === NV.ci; })[0] || g.rows[0]; NV.ci = c.id; return [c]; }
+function sgDraft(g){
+  var ls = sgLines(g), id = g.key + (g.check ? '|' + ls[0].id : '');
+  if (NV.dr && NV.dr.id === id) return NV.dr;
+  var s = g.check ? (function(){ var x = sgSug(ls); x.k = x.category ? nvKey({ category: x.category, type: x.type, dir: g.dir, account: ls[0].account }) : ''; return x; })() : g.sug;
+  var d = NV.dr = { id: id, k: s.k === 'other' ? '' : s.k, type: s.type, party: g.check || g.bank ? '' : g.name, ref: '', deal: '', done: false, off: {}, always: null, all: false, list: false };
+  return d;
+}
+function sgOn(g){ var d = sgDraft(g); return sgLines(g).filter(function(r){ return !d.off[r.id]; }); }
+function sgCanRule(g, d){ return !g.check && !/^(deal|cashw|melt|)$/.test(d.k) && g.rows.some(function(r){ return C.keyOf(r.description); }); }
+function sgAlways(g, d){ return sgCanRule(g, d) && (d.always == null ? !g.bank && d.k !== 'person' && g.rows.length > 1 : d.always); }
+/* Where a line ends up: [place, state, ok | todo | off]. Used by the card before saving and by Recorded after. */
+function nvPlaces(o){
+  var out = [['Register', 'Yes', 'ok']], upl = C.needsUploadify(o.category, o.type), z = C.zohoStatus(noSug(o.notes));
+  if (o.category === 'Loans' || o.category === 'Paid for others') out.push([(o.party || 'Person') + '’s account', 'Yes', 'ok']);
+  if (o.account === 'CASH' || isCashOut(o)) out.push(['Rokar', 'Yes', 'ok']);
+  var b = /^bill_/.test(o.uploadify || '');
+  out.push(['Uploadify', upl ? (o.uploadify === 'recorded' || o.uploadify === 'hand' || o.uploadify === 'bill_done' ? 'Done' : 'To enter') : b ? (o.uploadify === 'bill_done' ? 'Done' : 'To enter') : 'Not needed', upl || b ? (/^(recorded|hand|bill_done)$/.test(o.uploadify || '') ? 'ok' : 'todo') : 'off']);
+  out.push(!C.needsZoho(o.category) ? ['Zoho', 'Not needed', 'off'] : z === 'recorded' ? ['Zoho', 'Done', 'ok'] : upl || b ? ['Zoho', 'Through Uploadify', 'off'] : o.date < ZOHO_START ? ['Zoho', 'In opening balances', 'off'] : nvzSent(o) ? ['Zoho', 'To check', 'todo'] : ['Zoho', 'To post', 'todo']);
+  return out;
+}
+function sgFields(d){ return { party: String(d.party || '').trim(), type: d.type, ref: d.ref ? String(d.ref).trim() : null, deal: String(d.deal || '').trim(), done: d.done, hasDone: false }; }
+/* the change for one line, or a sentence saying what's missing */
+function sgPatch(g, d, r){
+  var f = sgFields(d); if (!d.k) return 'Choose what it is';
+  if (g.check && !f.party && /^(sale|buy|person|back|melt)$/.test(d.k)) return g.dir === 'in' || d.k === 'back' ? 'Which customer? If you don’t know yet, tap Skip.' : 'Who was it to? If you don’t know yet, tap Skip.';
+  if (g.bank && !f.party && /^(sale|buy|person|back|melt)$/.test(d.k)) return g.dir === 'in' ? 'Who paid? The bank only names their bank.' : 'Who was it to? The bank only names their bank.';
+  if (!f.party || (!g.check && f.party === g.name && !/^(person)$/.test(d.k))) f.party = d.k === 'person' ? f.party : sgName(r);   // name not changed: each line keeps its own
+  var p = nvPatch(d.k, f, r); if (typeof p === 'string') return p;
+  if (p.ref === undefined && d.ref) p.ref = String(d.ref).trim();
+  if (!d.done && p.uploadify === 'to_record' && /^(recorded|hand)$/.test(r.uploadify || '')) delete p.uploadify;     // already marked done in Uploadify: leave it
+  p.review = ''; var n = noSug(r.notes); if (n !== String(r.notes || '')) p.notes = n;
+  return p;
+}
+function sgBox(g){
+  var d = sgDraft(g), on = sgOn(g), n = on.length; if (!n) return '<div class="small muted">Tick at least one line.</div>';
+  var by = [], idx = {};
+  on.forEach(function(r){ var f = sgFields(d), p = d.k ? nvPatch(d.k, { party: f.party || r.party || '—', type: d.k === 'person' && !NV_PTYPES.some(function(x){ return x[2] === f.type && C.LOAN_DIR[x[2]] === g.dir; }) ? (g.dir === 'in' ? 'Received for them' : 'Paid for them') : f.type, deal: f.deal || '—', done: f.done, ref: null }, r) : null;
+    if (!p || typeof p === 'string') return; if (!d.done && p.uploadify === 'to_record' && /^(recorded|hand)$/.test(r.uploadify || '')) p.uploadify = r.uploadify;
+    nvPlaces({ category: p.category, type: p.type, party: p.party || r.party, account: r.account, date: r.date, uploadify: p.uploadify != null ? p.uploadify : '', notes: r.notes }).forEach(function(x){
+      if (idx[x[0]] == null) { idx[x[0]] = by.length; by.push([x[0], {}]); } var s = by[idx[x[0]]][1]; s[x[1]] = s[x[1]] || { n: 0, c: x[2] }; s[x[1]].n++; }); });
+  if (!by.length) return '<div class="small muted">Choose what it is to see where it goes.</div>';
+  return '<b>' + (n === 1 ? 'This will be recorded in' : 'These ' + n + ' will be recorded in') + '</b>' + by.map(function(b){ var ks = Object.keys(b[1]);
+    return '<div><span>' + esc(b[0]) + '</span><span>' + ks.map(function(k){ return '<i class="' + b[1][k].c + '">' + esc((ks.length > 1 ? b[1][k].n + ' ' + k.charAt(0).toLowerCase() + k.slice(1) : k)) + '</i>'; }).join(', ') + '</span></div>'; }).join('');
+}
+function sgRefresh(){ var g = sgOpen(); if (g && $('sg-box')) $('sg-box').innerHTML = sgBox(g); }
+function sgOpen(){ return sgGroups().filter(function(g){ return g.key === NV.g; })[0]; }
+function sgDates(rows){ var a = rows[rows.length - 1].date, b = rows[0].date; return a === b ? sgDay(b) : sgDay(a, b) + ' to ' + sgDay(b, a); }
+function sgDay(d, other){ var m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(d.slice(5, 7)) - 1] + ' ' + Number(d.slice(8, 10)); return d.slice(0, 4) !== String(today()).slice(0, 4) || (other && other.slice(0, 4) !== d.slice(0, 4)) ? m + ', ' + d.slice(0, 4) : m; }
+function sgCard(g){
+  var d = sgDraft(g), ls = sgLines(g), on = sgOn(g), one = ls.length === 1, r = ls[0], busy = NV.busy;
+  var main = g.dir === 'in' ? ['sale', 'person', 'trf'] : ['buy', 'exp', 'person'];
+  var rest = (g.dir === 'in' ? ['deal', 'oth', 'pay', 'melt', 'own'] : ['trf', 'cashw', 'tax', 'own', 'card', 'deal', 'melt', 'back']).filter(function(k){ return k !== 'cashw' || r.account !== 'CASH'; });
+  var sk = g.check ? sgSug(ls) : g.sug, sugK = g.check ? (sk.category ? nvKey({ category: sk.category, type: sk.type, dir: g.dir, account: r.account }) : '') : g.sug.k;
+  [sugK, d.k].forEach(function(k){ if (k && rest.indexOf(k) >= 0 && !d.all && main.indexOf(k) < 0) { main[2] = k; } });
+  if (d.all) main = (g.dir === 'in' ? ['sale', 'person', 'trf'] : ['buy', 'exp', 'person']).concat(rest);
+  var btn = function(k){ return '<button type="button" class="sgc' + (d.k === k ? ' on' : '') + '" data-nv="sgcat" data-v="' + k + '" aria-pressed="' + (d.k === k) + '">' + SG_LBL[k] + (k === sugK ? '<small>' + (g.last ? 'Same as last time' : 'Suggested') + '</small>' : '') + '</button>'; };
+  var pos = g.check ? g.rows.indexOf(r) + 1 : 0, why = sk.why || (one || g.check ? nvWhy(r) : sgMost(ls, nvWhy));
+  var h = '<div class="card sgcard" id="sg-card"><div class="sgr"><b class="sgn">' + esc(g.check ? (/#/.test(r.party || '') ? r.party : SG_NONAME[g.key][1]) : g.name) + '</b><b class="' + g.dir + '">' + money((g.dir === 'in' ? 1 : -1) * (g.check ? Number(r.amount) : g.sum), 1) + '</b></div>' +
+    '<div class="small muted sgm">' + (g.check ? esc(sgDay(r.date)) + ' · ' + esc(short(r.account)) + ' · ' + pos + ' of ' + g.rows.length : one ? 'Money ' + g.dir + ', ' + esc(sgDay(r.date)) + ' · ' + esc(short(r.account)) : ls.length + ' payments ' + g.dir + ', ' + esc(sgDates(ls)) + ' · <button type="button" class="lnk" data-nv="sglist" aria-expanded="' + !!d.list + '">' + (d.list ? 'Hide the list' : 'See all ' + ls.length) + '</button>') + '</div>' +
+    (one && r.description && r.description !== r.party ? '<div class="small muted sgm">Bank says: ' + esc(r.description) + '</div>' : '') +
+    (g.bank ? '<div class="small sgm">The bank only names ' + (g.dir === 'in' ? 'the sender’s' : 'the receiver’s') + ' bank' + (one ? '' : ', so these may be for different people. Open the list to check') + '.</div>' : why && !g.last ? '<div class="small sgm">' + esc(why) + '</div>' : '');
+  if (d.list && !one) h += '<div class="sglist">' + ls.map(function(x){ return '<div><input type="checkbox" class="sg-on" data-id="' + esc(x.id) + '"' + (d.off[x.id] ? '' : ' checked') + ' aria-label="Include ' + esc(x.date) + ' ' + money(x.amount) + '"><button type="button" data-nv="line" data-id="' + esc(x.id) + '"><span>' + esc(sgDay(x.date)) + ' · ' + esc(short(x.account)) + '</span><span class="small muted">' + esc(x.description || x.party) + '</span></button><b class="' + x.dir + '">' + money(signed(x), 1) + '</b></div>'; }).join('') + '<div class="small muted">Untick a line to leave it for later. Tap it to sort it alone.</div></div>';
+  h += '<div class="sgcats">' + main.map(btn).join('') + '<button type="button" class="sgc" data-nv="sgmore" aria-expanded="' + !!d.all + '">' + (d.all ? 'Show fewer' : 'Something else') + '</button></div>';
+  var inp = function(id, lbl, val, ph, list){ return '<label for="' + id + '">' + lbl + '</label><input id="' + id + '" data-sg="' + id.slice(3) + '" value="' + esc(val || '') + '" placeholder="' + esc(ph || '') + '"' + (list ? ' list="' + list + '" autocomplete="off"' : '') + '>'; };
+  var ppl = '<datalist id="sg-pl">' + (S.people || []).map(function(p){ return '<option value="' + esc(p.name) + '">'; }).join('') + '</datalist>';
+  if (d.k === 'person') { var pts = NV_PTYPES.filter(function(p){ return C.LOAN_DIR[p[2]] === g.dir; });
+    h += inp('sg-party', 'Whose money', d.party, 'Name', 'sg-pl') + ppl + '<label for="sg-type">What happened</label><select id="sg-type" data-sg="type">' + (pts.some(function(p){ return p[2] === d.type; }) ? '' : '<option value="">Choose…</option>') + pts.map(function(p){ return '<option value="' + esc(p[2]) + '"' + (p[2] === d.type ? ' selected' : '') + '>' + esc(p[0]) + '</option>'; }).join('') + '</select>'; }
+  else if (d.k === 'deal') h += inp('sg-deal', 'Deal name', d.deal, 'e.g. Sapphire ring', 'sg-dl') + '<datalist id="sg-dl">' + nvDeals().map(function(x){ return '<option value="' + esc(x.name) + '">'; }).join('') + '</datalist>' + inp('sg-party', g.dir === 'in' ? 'Buyer' : 'Seller', d.party);
+  else if (d.k === 'sale' || d.k === 'buy' || d.k === 'back') {
+    if (d.k === 'back') h += '<label for="sg-type">What was it</label><select id="sg-type" data-sg="type"><option value="Returned deposit">Their check bounced</option><option value="Customer refund"' + (d.type === 'Customer refund' ? ' selected' : '') + '>We refunded a customer</option></select>';
+    h += inp('sg-party', d.k === 'buy' ? 'Vendor' : 'Customer', d.party, g.check || g.bank ? (g.dir === 'in' ? 'Who paid?' : d.k === 'back' ? 'Whose check?' : 'Who was it to?') : '') + (g.check || one ? sgMatches(r) : '') +
+      '<label class="nvchk"><input type="checkbox" id="sg-done" data-sg="done"' + (d.done ? ' checked' : '') + '> Already in Uploadify</label>'; }
+  else if (d.k === 'melt') h += inp('sg-party', g.dir === 'in' ? 'Refinery' : 'Paid to', d.party) + inp('sg-ref', 'Lot #', d.ref);
+  else if (d.k === 'pay') h += inp('sg-party', 'Platform', d.party);
+  else if (NV_MAP[d.k]) h += '<label for="sg-type">Type</label>' + typeSelect('sg-type', NV_MAP[d.k], (C.TYPES[NV_MAP[d.k]] || []).indexOf(d.type) >= 0 ? d.type : defType(NV_MAP[d.k])).replace('<select ', '<select data-sg="type" ').replace('<option value=""></option>', '') + inp('sg-party', 'Name', d.party);
+  h += '<div class="sgbox" id="sg-box">' + sgBox(g) + '</div>';
+  if (sgCanRule(g, d)) h += '<label class="nvchk"><input type="checkbox" id="sg-always" data-sg="always"' + (sgAlways(g, d) ? ' checked' : '') + '> Always sort ' + (g.bank ? 'wires through ' : '') + esc(g.name) + ' this way</label>';
+  var lbl = busy || (g.check ? 'Save and next' : on.length === 1 ? 'Save' : 'Save all ' + on.length);
+  if (!g.check && on.length !== ls.length && !busy) lbl = 'Save ' + on.length + ' of ' + ls.length;
+  h += '<div class="sgact">' + (g.check ? '<button type="button" class="btn ghost" data-nv="sgskip"' + (busy || g.rows.length < 2 ? ' disabled' : '') + '>Skip</button>' : '') + '<button type="button" class="btn" id="sg-save" data-nv="sgsave"' + (busy || !on.length ? ' disabled' : '') + '>' + esc(lbl) + '</button></div>' +
+    '<button type="button" class="lnk sgclose" data-nv="sgopen" data-g="">Close</button></div>';
+  return h;
+}
+function sgMatches(r){
+  var m = uplMatches(r); if (!m.length) return '';
+  return '<div class="small muted" style="margin-top:8px">Maybe this one in Uploadify:</div>' + m.map(function(x){ return '<button type="button" class="sgmt" data-nv="sgmatch" data-p="' + esc(x.u.party || x.u.contact || '') + '" data-r="' + esc(x.u.number) + '"><b>' + esc(uplName(x.u)) + '</b> · #' + esc(x.u.number) + ' · ' + (x.exact ? 'same amount' : 'open ' + money(x.avail)) + '</button>'; }).join('');
+}
+function sgRow(g){
+  var k = g.sug.k, what = g.check ? 'No name from the bank' : k && k !== 'other' ? (k === 'person' ? g.sug.type : SG_LBL[k] + (k === 'exp' || k === 'tax' ? ', ' + String(g.sug.type).toLowerCase() : '')) : 'Not sure what this is', n = g.rows.length;
+  if (k === 'person' && g.last) { var pt = NV_PTYPES.filter(function(p){ return p[2] === g.sug.type; })[0]; if (pt) what = pt[0]; }
+  return '<div class="card sgrow"><button type="button" class="sgmain" data-nv="sgopen" data-g="' + esc(g.key) + '"><b class="sgn">' + esc(g.name) + '</b><span class="small muted">' + n + ' ' + g.dir + ' · ' + money(g.sum) + ' · ' + esc(what) + (g.last ? ', same as last time' : g.bank ? ' · only their bank is named' : '') + '</span></button>' +
+    (g.quick ? '<button type="button" class="btn ghost" data-nv="sgok" data-g="' + esc(g.key) + '"' + (NV.busy ? ' disabled' : '') + '>' + (n > 1 ? 'OK all ' + n : 'OK') + '</button>' : '<button type="button" class="btn ghost" data-nv="sgopen" data-g="' + esc(g.key) + '">' + (g.check && n > 1 ? 'One by one' : 'Sort' + (n > 1 ? ' ' + n : '')) + '</button>') + '</div>';
+}
+function sgView(){
+  loadOld();
+  var live = S.rows.filter(function(r){ return r.status !== 'void'; }), todo = live.filter(nvTodo).length, list = sgShown(), f = NV.sf || 'all', names = {};
+  live.forEach(function(r){ if (nvTodo(r) && !sgNameless(r)) names[sgKey(r).slice(r.dir.length + 1)] = 1; });
+  if (NV.g == null && list.length) NV.g = list[0].key;                     // first visit: the biggest group is open
+  var u = NV.undo, bar = u ? '<div class="msg ok sgundo"><span>' + esc(u.txt) + '</span><button type="button" class="btn ghost sm" data-nv="sgundo"' + (NV.busy ? ' disabled' : '') + '>Undo</button></div>' : '';
+  if (!todo) return bar + '<div class="msg ok">Everything is sorted.</div><button type="button" class="btn ghost full" data-tab="import">Upload a bank file</button>';
+  var nn = Object.keys(names).length;
+  return '<div class="sgtop"><b>' + todo + ' line' + (todo === 1 ? '' : 's') + ' left</b>' + (nn ? ' <span class="muted">from ' + nn + ' name' + (nn === 1 ? '' : 's') + '</span>' : '') + '<div class="sgbar"><i style="width:' + Math.round(100 * (live.length - todo) / live.length) + '%"></i></div></div>' +
+    '<div class="chips sgchips">' + [['all', 'By name'], ['in', 'Money in'], ['out', 'Money out'], ['check', 'Checks']].map(function(c){ return '<button type="button" class="chip' + (f === c[0] ? ' on' : '') + '" data-nv="sgf" data-v="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div>' + bar +
+    (list.map(function(g){ return g.key === NV.g ? sgCard(g) : sgRow(g); }).join('') || '<div class="msg info">' + (NV.q ? 'Nothing to sort matches “' + esc(NV.q) + '”.' : 'Nothing to sort here.') + '</div>');
+}
+function sgRecChips(zn){
+  var up = S.rows.filter(nvUplHand).length, cl = S.rows.filter(function(r){ return r.status !== 'void' && nvClaude(r); }).length;
+  return '<div class="chips sgchips">' + [['rec', '', 'All'], ['rec', 'upl', 'Uploadify to enter' + (up ? ' · ' + up : '')], ['zoho', '', 'Zoho' + (zn ? ' · ' + zn : '')], ['deals', '', 'Broker deals']].concat(cl ? [['rec', 'claude', 'For Claude · ' + cl]] : []).map(function(c){ var on = NV.v === c[0] && (NV.v !== 'rec' || (NV.f || '') === c[1]);
+    return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-nv="sub" data-v="' + c[0] + '" data-f="' + c[1] + '">' + c[2] + '</button>'; }).join('') + '</div>';
+}
+function sgRecView(){
+  var f = NV.f || '', list = nvFind(S.rows.filter(function(r){ return r.status !== 'void' && !nvTodo(r) && (f === 'claude' ? nvClaude(r) : f === 'upl' ? nvUplHand(r) : true); }), function(r){ return [r.party, r.description, r.amount, r.ref, r.category, r.type, short(r.account), r.date, r.notes].join(' '); })
+    .sort(function(a, b){ return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+  if (!list.length) return '<div class="msg info">' + (NV.q ? 'Nothing found for “' + esc(NV.q) + '”.' : f ? 'Nothing here.' : 'Nothing sorted yet.') + '</div>';
+  return (f === 'upl' ? '<div class="small muted" style="margin-bottom:8px">Sales and purchases since Oct 1 not marked done in Uploadify.</div>' : '') + '<div class="card nvlist">' + list.slice(0, NV.lim).map(function(r){
+    var k = nvKey(r), what = k === 'person' ? r.type : r.category + (r.type ? ' · ' + r.type : '');
+    return '<button type="button" class="nvr" data-nv="line" data-id="' + esc(r.id) + '"><span class="d">' + esc(r.date) + '</span><span><span class="w">' + esc(sgName(r) || r.description || '—') + '</span><br><span class="small muted">' + esc(short(r.account)) + ' · ' + esc(what) + '</span><span class="sgpl">' +
+      nvPlaces(r).filter(function(x){ return x[2] !== 'off' || x[0] === 'Zoho' && x[1] !== 'Not needed'; }).map(function(x){ return '<i class="' + x[2] + '">' + esc(x[0]) + (x[1] === 'Yes' || x[1] === 'Done' ? ' ✓' : ': ' + esc(x[1].charAt(0).toLowerCase() + x[1].slice(1))) + '</i>'; }).join('') + '</span></span><span class="a ' + r.dir + '">' + money(signed(r), 1) + '</span></button>'; }).join('') + '</div>' +
+    (list.length > NV.lim ? '<button type="button" class="btn ghost full" data-nv="more">Show more</button>' : '');
+}
+/* ---- saving a group ---- */
+function sgBuckets(items){ var by = {}, out = []; items.forEach(function(x){ var k = JSON.stringify(x.p); if (!by[k]) out.push(by[k] = { p: x.p, ids: [] }); by[k].ids.push(x.r.id); }); return out; }
+function sgSend(items, word){                          // items [{ r, p }] → saved in small batches; resolves with the ids that went in
+  var parts = [], done = 0; sgBuckets(items).forEach(function(b){ for (var i = 0; i < b.ids.length; i += 25) parts.push({ p: b.p, ids: b.ids.slice(i, i + 25) }); });
+  var ok = [];
+  return parts.reduce(function(q, x){ return q.then(function(){ sgBusy(word + (items.length > 1 ? ' ' + (done + 1) + ' of ' + items.length : '') + '…');
+    return call('update', x.ids, x.p).then(function(u){ upsert(u); done += u.length; ok = ok.concat(u.map(function(r){ return r.id; })); }); }); }, Promise.resolve()).then(function(){ return ok; }, function(e){ e.ok = ok; throw e; });
+}
+function sgBusy(t){ NV.busy = t; var b = $('sg-save'); if (b) { b.disabled = true; b.textContent = t; } document.querySelectorAll('[data-nv=sgok],[data-nv=sgundo],[data-nv=sgskip]').forEach(function(x){ x.disabled = true; }); }
+function sgSave(g){
+  if (NV.busy) return;
+  var d = sgDraft(g), on = sgOn(g), items = [], bad = ''; if (!on.length) return toast('Tick at least one line', 1);
+  on.forEach(function(r){ var p = sgPatch(g, d, r); if (typeof p === 'string') bad = bad || p; else items.push({ r: r, p: p }); });
+  if (bad) { toast(bad, 1); var el = $('sg-party'); if (el && /^Who/.test(bad)) el.focus(); return; }
+  var shown = sgShown(), at = shown.map(function(x){ return x.key; }).indexOf(g.key), nextG = (shown[at + 1] || shown[at - 1] || {}).key || null, nextC = g.check ? (g.rows[g.rows.indexOf(on[0]) + 1] || g.rows[0]).id : '';
+  var rules = [], f = sgFields(d), twins = [], keep = on.map(function(r){ return JSON.parse(JSON.stringify(r)); });
+  if (sgAlways(g, d)) { var seen = {}; on.forEach(function(r){ var k = C.keyOf(r.description); if (k && !seen[k]) { seen[k] = 1; rules.push(k); } }); }
+  sgBusy('Saving…');
+  sgSend(items, 'Saving').then(function(){
+    return items.reduce(function(q, x){ return q.then(function(){ return cashMirror(x.r, x.p).then(function(c){ if (c && c.id) twins.push({ id: c.id, on: c.status !== 'void' }); }); }); }, Promise.resolve());
+  }).then(function(){
+    return rules.reduce(function(q, k){ return q.then(function(){ var was = S.rules.filter(function(x){ return x.key === k && x.match === 'key'; })[0] || null, p = items[0].p;
+      return call('saveRule', { key: k, match: 'key', category: p.category, type: p.type, party: f.party || g.name }).then(function(rule){ S.rules = S.rules.filter(function(x){ return !(x.key === rule.key && x.match === rule.match); }); S.rules.unshift(rule); rules.was = (rules.was || []).concat([{ key: k, was: was }]); }); }); }, Promise.resolve());
+  }).then(function(){ return ''; }, function(e){ return e; }).then(function(err){
+    var got = keep.filter(function(r){ return !nvTodo(rowById(r.id)); }), p = items[0].p, lab = SG_LBL[d.k];
+    NV.busy = ''; NV.undo = got.length ? { rows: got, twins: twins, rules: rules.was || [], txt: (got.length === 1 ? 'Saved ' + (p.party || got[0].party || 'the line') : 'Saved ' + got.length + ' from ' + (p.party || g.name)) + ' as ' + lab.charAt(0).toLowerCase() + lab.slice(1) + '.' } : null;
+    if (!err) { NV.dr = null; if (g.check && g.rows.length > 1) NV.ci = nextC; else if (!sgGroups().some(function(x){ return x.key === g.key; })) NV.g = nextG; }
+    render(); sgInView();
+    if (err) toast((got.length ? got.length + ' of ' + on.length + ' saved. ' : 'Not saved. ') + err.message, 1);
+  });
+}
+function sgInView(){ var c = $('sg-card'); if (!c) return; var top = c.getBoundingClientRect().top; if (top < 90 || top > innerHeight - 220) window.scrollTo(0, Math.max(0, window.scrollY + top - 100)); }
+function sgUndo(){
+  var u = NV.undo; if (!u || NV.busy) return; sgBusy('Undoing…');
+  sgSend(u.rows.map(function(r){ return { r: r, p: { category: r.category, type: r.type, party: r.party, ref: r.ref, uploadify: r.uploadify, review: r.review, notes: r.notes } }; }), 'Undoing').then(function(){
+    return u.twins.reduce(function(q, t){ return q.then(function(){ return call('update', [t.id], { status: t.on ? 'void' : 'active' }).then(function(x){ x.forEach(function(r){ bumpBal([{ account: r.account, dir: r.dir, amount: r.amount }], t.on ? -1 : 1); }); upsert(x); }); }); }, Promise.resolve());
+  }).then(function(){
+    return u.rules.reduce(function(q, x){ return q.then(function(){ return (x.was && x.was.priority === 'user' ? call('saveRule', x.was) : call('deleteRule', x.key, 'key')).then(function(){ S.rules = S.rules.filter(function(y){ return !(y.key === x.key && y.match === 'key'); }); if (x.was) S.rules.unshift(x.was); }); }); }, Promise.resolve());
+  }).then(function(){ NV.undo = null; toast('Put back'); }, function(e){ toast('Couldn’t put everything back: ' + e.message, 1); }).then(function(){ NV.busy = ''; NV.dr = null; NV.g = sgKey(u.rows[0]); NV.ci = u.rows[0].id; render(); sgInView(); });
+}
+function sgClick(a, b){
+  if (a === 'menu') { openSheet('<h3>More</h3><button type="button" class="btn ghost full" data-tab="import">Upload a bank file</button><button type="button" class="btn ghost full" data-nv="sub" data-v="week">This week’s checks</button><button type="button" class="btn ghost full" data-tab="accounts">Accounts, rules and backup</button><button type="button" class="btn ghost full" data-act="reload">Refresh</button>' +
+    '<a class="btn ghost full" href="payroll.html">Payroll</a><a class="btn ghost full" href="new.html">Current New view</a><a class="btn ghost full" href="index.html">Old register</a><button type="button" class="btn ghost full" id="sg-out">Sign out</button><button type="button" class="btn full" data-act="close">Close</button>'); $('sg-out').onclick = function(){ JR.signOut(); }; return true; }
+  if (!/^sg/.test(a)) return false;
+  if (NV.busy) return true;
+  var g = sgOpen(), d = g && sgDraft(g);
+  if (a === 'sgf') { NV.sf = b.getAttribute('data-v'); NV.g = null; NV.dr = null; render(); return true; }
+  if (a === 'sgopen') { NV.g = b.getAttribute('data-g'); NV.dr = null; NV.ci = ''; render(); sgInView(); return true; }
+  if (a === 'sgok') { var key = b.getAttribute('data-g'), og = sgGroups().filter(function(x){ return x.key === key; })[0]; if (!og) return true; NV.g = key; NV.dr = null; sgDraft(og).always = false; sgSave(og); return true; }
+  if (a === 'sgundo') { sgUndo(); return true; }
+  if (!g) return true;
+  if (a === 'sgcat') { var k = b.getAttribute('data-v'); if (d.k !== k) { d.k = k; d.type = g.sug.k === k ? g.sug.type : ''; d.done = false; } render(); }
+  else if (a === 'sgmore') { d.all = !d.all; render(); }
+  else if (a === 'sglist') { d.list = !d.list; render(); }
+  else if (a === 'sgmatch') { d.party = b.getAttribute('data-p'); d.ref = b.getAttribute('data-r'); render(); }
+  else if (a === 'sgskip') { var i = g.rows.map(function(r){ return r.id; }).indexOf(NV.ci); NV.ci = g.rows[(i + 1) % g.rows.length].id; NV.dr = null; render(); sgInView(); }
+  else if (a === 'sgsave') sgSave(g);
+  return true;
+}
+function sgInput(e){
+  var t = e.target, g; if (!t || !t.getAttribute) return;
+  if (t.classList.contains('sg-on')) { if (e.type !== 'change' || !(g = sgOpen())) return; var d0 = sgDraft(g); if (t.checked) delete d0.off[t.getAttribute('data-id')]; else d0.off[t.getAttribute('data-id')] = 1; render(); return; }
+  var k = t.getAttribute('data-sg'); if (!k || !(g = sgOpen())) return;
+  var d = sgDraft(g); d[k] = t.type === 'checkbox' ? t.checked : t.value; if (k === 'party') d.ref = d.k === 'melt' ? d.ref : ''; sgRefresh();       // only the box is redrawn, so a tap on Save right after typing is never lost
+}
+document.addEventListener('input', sgInput); document.addEventListener('change', sgInput);
 
 
 function download(name, text){ var b = new Blob(['﻿' + text], { type: 'text/csv' }), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 500); }
@@ -1812,7 +2158,7 @@ function backupAll(btn){
 
 /* ---------- events ---------- */
 document.addEventListener('click', function(e){
-  var t = e.target.closest('[data-tab]'); if (t) { S.tab = t.getAttribute('data-tab'); F.limit = 200; render(); return; }
+  var t = e.target.closest('[data-tab]'); if (t) { closeSheet(); S.tab = t.getAttribute('data-tab'); F.limit = 200; render(); return; }
   var b = e.target.closest('[data-act]'); if (!b) return;
   var act = b.getAttribute('data-act'), id = b.getAttribute('data-id');
   if (/^pv[A-Z]/.test(act)) return pvAct(act, b);
@@ -1820,7 +2166,7 @@ document.addEventListener('click', function(e){
   if (act === 'ppPick' || act === 'ppAdd') return ppAct(act, b);
   if (/^pp(F|Open|Edit|Save)$/.test(act)) return ppPeople(act, b);
   if (/^pt(F|Open|Edit|Save|Ask|Import)$/.test(act)) return ptAct(act, b);
-  if (act === 'reload') return load(S.year);
+  if (act === 'reload') { closeSheet(); return load(S.year); }
   if (act === 'weekCopy') return weekCopy();
   if (act === 'add') return addForm(b.getAttribute('data-kind') || (S.tab === 'loans' ? 'loan' : 'cash'), { party: b.getAttribute('data-party') || '', back: b.getAttribute('data-back') === '1', otype: b.getAttribute('data-otype') || '' });
   if (act === 'otype') { ED.othersType = b.getAttribute('data-v'); b.parentNode.querySelectorAll('button').forEach(function(x){ x.classList.toggle('on', x === b); }); return; }
