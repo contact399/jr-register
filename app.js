@@ -51,17 +51,18 @@ function load(year){
 $('year').addEventListener('change', function(){ load(this.value); });
 
 /* ---------- tabs ---------- */
+var BOOK_TAB = '<button type="button" data-book="1">Money book</button>';   // its own page (moneybook/), same sign-in
 var TABS = [['simple','✦ New view'],['week','This week'],['review','Review'],['register','Register'],['uploadify','Uploadify'],['zoho','Zoho'],['docs','Invoices & bills'],['cash','Rokar'],['people','People'],['partners','Partnerships'],['loans','Loans & owed'],['import','Import'],['reports','Reports'],['guide','Guide'],['accounts','Accounts']];
 function renderTabs(){
   if (TRY) return sgTabs();
   if (NEWMODE) {
     var todo = S.rows.filter(nvTodo).length, zl0 = nvzLists(), zn = zl0.post.length + zl0.hand.length;
-    $('tabs').innerHTML = NV_SUBS.map(function(t){ var n = t[0] === 'lines' ? todo : t[0] === 'zoho' ? zn : 0, on = S.tab === 'simple' && NV.v === t[0];
+    $('tabs').innerHTML = BOOK_TAB + NV_SUBS.map(function(t){ var n = t[0] === 'lines' ? todo : t[0] === 'zoho' ? zn : 0, on = S.tab === 'simple' && NV.v === t[0];
       return '<button type="button" data-nv="sub" data-v="' + t[0] + '"' + (on ? ' class="on" aria-current="page"' : '') + '>' + t[1] + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('') +
       '<button type="button" onclick="location.href=\'index.html\'">Old register ↗</button>';
     return;
   }
-  $('tabs').innerHTML = TABS.map(function(t){
+  $('tabs').innerHTML = BOOK_TAB + TABS.map(function(t){
     var n = t[0] === 'week' ? weekChecks().filter(function(c){ return c.st === 'bad'; }).length : t[0] === 'review' ? S.counts.review : t[0] === 'uploadify' ? S.counts.uploadify : t[0] === 'zoho' ? zohoReady().length : 0;
     return '<button type="button" data-tab="' + t[0] + '"' + (S.tab === t[0] ? ' class="on" aria-current="page"' : '') + '>' + t[1] + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>';
   }).join('') + '<button type="button" onclick="window.open(\'https://app.jupiterrain.com/petty.html\', \'_blank\')">Petty cash ↗</button><button type="button" onclick="location.href=\'payroll.html\'">Payroll</button>';
@@ -1902,7 +1903,7 @@ var SG_TABS = [['sort', 'Sort'], ['rec', 'Recorded'], ['ledgers', 'People'], ['c
 var SG_LBL = { sale: 'Sale', buy: 'Purchase', person: 'Person’s money', exp: 'Expense', trf: 'Transfer', tax: 'Tax', own: 'Owner / personal', card: 'Card payment', oth: 'Other income or refund', deal: 'Broker deal', melt: 'Melt lot', back: 'Bounced check or refund', cashw: 'Cash to Rokar', pay: 'Platform payout' };
 function sgTabs(){
   var todo = S.rows.filter(nvTodo).length;
-  $('tabs').innerHTML = SG_TABS.map(function(t){ var on = S.tab === 'simple' && (NV.v === t[0] || (t[0] === 'rec' && /^(deals|zoho)$/.test(NV.v)));
+  $('tabs').innerHTML = BOOK_TAB + SG_TABS.map(function(t){ var on = S.tab === 'simple' && (NV.v === t[0] || (t[0] === 'rec' && /^(deals|zoho)$/.test(NV.v)));
     return '<button type="button" data-nv="sub" data-v="' + t[0] + '"' + (on ? ' class="on" aria-current="page"' : '') + '>' + t[1] + (t[0] === 'sort' && todo ? '<span class="badge">' + todo + '</span>' : '') + '</button>'; }).join('');
 }
 /* A foreign wire saved under the bank's name: use the payee written further along in the bank's text, if there is one */
@@ -2158,6 +2159,7 @@ function backupAll(btn){
 
 /* ---------- events ---------- */
 document.addEventListener('click', function(e){
+  if (e.target.closest('[data-book]')) { try { sessionStorage.setItem('mb_back', location.pathname); } catch (x) {} location.href = 'moneybook/'; return; }
   var t = e.target.closest('[data-tab]'); if (t) { closeSheet(); S.tab = t.getAttribute('data-tab'); F.limit = 200; render(); return; }
   var b = e.target.closest('[data-act]'); if (!b) return;
   var act = b.getAttribute('data-act'), id = b.getAttribute('data-id');

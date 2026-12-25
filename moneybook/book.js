@@ -420,5 +420,7 @@ function rename(to, b) {
 $('dlg').addEventListener('close', () => { if (F && F0 && JSON.stringify(F) !== F0) { const f = F; toast('Closed without saving', () => { show(f); F0 = 'x'; }); } F = null; });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && D && !busy && !$('dlg').open && !SET && !IMP.some(f => !f.done) && Date.now() - loadedAt > 120000) load().catch(() => {}); });
 const fail = e => { if (D) toast(e.message); else $('view').innerHTML = `<div class="box" style="margin-top:24px"><p><b>Your book didn’t load.</b></p><p>${esc(e.message)}</p><button id="again">Try again</button></div>`; };
+/* Back to the Register page this was opened from. Not shown if Money book ever moves to its own address. */
+if (/\/moneybook\//.test(location.pathname)) { $('back').hidden = false; $('back').onclick = () => { let p = ''; try { p = sessionStorage.getItem('mb_back') || ''; } catch {} location.href = /^\/(new|try|index)\.html$/.test(p) ? p : '../'; }; }
 load().catch(fail);
 }
