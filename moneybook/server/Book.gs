@@ -20,7 +20,9 @@ var MOD_BOOK = (function () {
     if (!sh) { sh = ss.insertSheet(name, ss.getNumSheets()); sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold'); sh.setFrozenRows(1); }
     return sh;
   }
-  function str_(v, c) { return v instanceof Date ? Utilities.formatDate(v, 'America/New_York', c === 'date' ? 'yyyy-MM-dd' : 'yyyy-MM-dd HH:mm:ss') : v == null ? '' : String(v); }
+  // a date cell is read in the Sheet's own time zone, so it comes out exactly as the Sheet shows it
+  var zone = ''; function zone_() { return zone || (zone = SpreadsheetApp.openById(JR_REGPAY_SHEET_).getSpreadsheetTimeZone()); }
+  function str_(v, c) { return v instanceof Date ? Utilities.formatDate(v, zone_(), c === 'date' ? 'yyyy-MM-dd' : 'yyyy-MM-dd HH:mm:ss') : v == null ? '' : String(v); }
   function read_(name, cols) {
     var sh = tab_(name, cols), n = sh.getLastRow() - 1;
     return { sh: sh, rows: n < 1 ? [] : sh.getRange(2, 1, n, cols.length).getValues().map(function (r, i) {
