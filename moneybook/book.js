@@ -487,6 +487,8 @@ document.addEventListener('input', ev => {
   else if (d.f) { F[d.f] = t.value; if (d.f === 'amt') F.auto = 0; if (d.f === 'xt') F.xa = 0; if (d.f === 'who' && !F.tick?.length) F.tick = []; } else if (d.l) F.lines[d.l][d.k] = t.value; else return;
   $('err').textContent = ''; if (d.k === 'k') { form(); $('k' + d.l).focus(); } else eff();
 });
+/* Enter in the invoice search only searches; it must not save the entry around it. */
+document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.id === 'iq') ev.preventDefault(); });
 document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.id === 'pq' && pq.trim()) { const b = $('pl').querySelector('[data-who]'); if (b) b.click(); } });
 document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'xfiles' && t.files.length) readExports([...t.files]); else if (t.id === 'files' && t.files.length) { const x = [...t.files].filter(isExport), b = [...t.files].filter(f => !isExport(f)); if (b.length) readFiles(b); if (x.length) readExports(x); } else if (t.dataset.ia) { const f = IMP[t.dataset.ia]; f.account = t.value; prep(f); draw(); } });
 document.addEventListener('submit', ev => {

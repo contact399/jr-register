@@ -160,7 +160,7 @@ document.addEventListener('click',function(e){
   else if(a==='addline'){var s=S.staff.filter(function(x){return x.id===b.getAttribute('data-id')})[0];var sf=s.type==='salary'?salFor(s,S.run.start,S.run.end):{amt:'',note:''};S.run.lines.push({empId:s.id,name:s.name,type:s.type,rate:s.rate,otRate:s.otRate,regHrs:'',otHrs:'',base:s.type==='salary'?String(sf.amt):'',reimb:'',deduct:'',note:sf.note,rokar:n(s.rokar)?String(n(s.rokar)):'',bonus:pendBonus(s.id)||''});render()}
   else if(a==='dropline'){S.run.lines.splice(+b.getAttribute('data-i'),1);render()}
   else if(a==='save'||a==='final'){if(a==='final'&&!confirm('Finalise this pay run? It locks the amounts. Nothing goes in the Register until you tap Mark paid.'))return;saveRun(a==='final'?'final':'draft',b).catch(function(){})}
-  else if(a==='reopen'){if(S.run.status==='paid'&&!confirm('This run is already paid and in the Register. Reopening will not remove those Register lines — fix them there if amounts change. Reopen?'))return;saveRun('draft',b,true).catch(function(){})}
+  else if(a==='reopen'){if(S.run.status==='paid'&&!confirm('This run is already paid and in the Register. Reopening will not change those Register lines or any loan repayment already taken — fix them there and on Loans & bonuses if amounts change. Reopen?'))return;saveRun('draft',b,true).catch(function(){})}
   else if(a==='markpaid'){markPaid(b)}
   else if(a==='lnew'){loanForm()}
   else if(a==='ldel'){if(!confirm('Delete this entry? (Any Register line stays — remove it there if needed.)'))return;call('deleteLoan',b.getAttribute('data-id')).then(function(r){take(r);toast('Deleted')}).catch(function(x){toast(x.message,true)})}
@@ -204,7 +204,8 @@ function markPaid(b){
 function loanUpdates(R){
   var date=R.payDate||R.end,jobs=[];
   R.lines.forEach(function(l){var bal=loanBal(l.empId),d=Math.min(n(l.deduct),bal);
-    if(d>0)jobs.push({kind:'repay',empId:l.empId,date:date,amount:d,account:'Payroll',note:'Taken off pay '+fmtD(R.start)+' – '+fmtD(R.end),runId:R.runId||'run'});
+    var had=R.runId&&S.loans.some(function(x){return x.kind==='repay'&&x.empId===l.empId&&x.runId===R.runId});   // this run already took it off the loan
+    if(d>0&&!had)jobs.push({kind:'repay',empId:l.empId,date:date,amount:d,account:'Payroll',note:'Taken off pay '+fmtD(R.start)+' – '+fmtD(R.end),runId:R.runId||'run'});
     S.loans.filter(function(x){return x.kind==='bonus'&&x.empId===l.empId&&!x.runId}).forEach(function(x){if(n(l.bonus)>0)jobs.push({id:x.id,kind:'bonus',empId:x.empId,date:x.date,amount:x.amount,account:x.account,note:x.note,runId:R.runId||'run'})})});
   return jobs.reduce(function(p,j){return p.then(function(){return call('saveLoan',j).then(take)})},Promise.resolve());
 }
