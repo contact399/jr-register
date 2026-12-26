@@ -3,7 +3,7 @@
  *   "MB entries"  one row per entry (the json column is what the app reads; the rest is for reading in the Sheet)
  *   "MB lines"    bank lines from uploaded statements
  *   "MB settings" opening balances, account list, ticked-off Uploadify jobs
- * Only reads (never writes) the Register's UplInvoices, People and Accounts tabs. Entries are never deleted, only marked void.
+ * Reads the Register's People and Accounts tabs. Updates UplInvoices (the copy of Uploadify's invoice and purchase list) only from an uploaded Uploadify export. Entries are never deleted, only marked void.
  */
 var MOD_BOOK = (function () {
   var E = 'MB entries', L = 'MB lines', G = 'MB settings';
@@ -141,6 +141,38 @@ var MOD_BOOK = (function () {
     key = txt_(key, 200); if (!key) throw new Error('Nothing to tick.');
     return lock_(function () { setting_('done:' + key, on ? now_() : ''); return settings_().done || {}; });
   }
-  return { boot: boot, save: save, remove: remove, restore: restore, addLines: addLines, skipLine: skipLine, saveSetting: saveSetting, mark: mark };
+  /* kind 'invoice' or 'purchase'; list: every row of that Uploadify export as {id, no, name, total, due, date}.
+   * Known ones get new amounts and keep their company name; new ones are added. One that is gone from a complete export was deleted in Uploadify, so it is dropped. */
+  function saveInvoices(kind, list) {
+    if (kind !== 'invoice' && kind !== 'purchase') throw new Error('Unknown list.');
+    if (!Array.isArray(list) || !list.length || list.length > 5000) throw new Error('That file has no ' + kind + 's in it.');
+    return lock_(function () {
+      var C = JR_UCOLS_, t = read_('UplInvoices', C), at = now_().slice(0, 16), isP = function (r) { return r.kind === 'purchase' || /^P/.test(r.uplId); };
+      var all = t.rows.filter(function (r) { return r.uplId; }), mine = all.filter(function (r) { return isP(r) === (kind === 'purchase'); }), rest = all.filter(function (r) { return mine.indexOf(r) < 0; });
+      var by = {}, seen = {}, n = { added: 0, changed: 0, dropped: 0, kept: 0 }, r2 = function (v) { return Math.round(Number(v) * 100) / 100; }; mine.forEach(function (r) { by[r.uplId] = r; });
+      var out = [];
+      list.forEach(function (x) {
+        var num = String(x.id), id = (kind === 'purchase' ? 'P' : '') + num, tot = r2(x.total), due = r2(x.due), old = by[id];
+        if (!/^\d{1,12}$/.test(num) || !DAY.test(String(x.date)) || !isFinite(tot) || !isFinite(due)) throw new Error('A row in this file could not be read. Nothing was changed.');
+        if (seen[id]) throw new Error('This file lists the same ' + kind + ' twice. Nothing was changed.'); seen[id] = 1;
+        if (!old && !tot && !due) return;
+        if (!old) n.added++; else if (r2(old.total) !== tot || r2(old.due) !== due) n.changed++;
+        out.push({ uplId: id, number: txt_(x.no, 40), party: old ? old.party : txt_(x.name, 160), contact: old ? old.contact : '', total: tot, paid: r2(tot - due), due: due, date: x.date, refreshed: at, kind: kind });
+      });
+      var gone = mine.filter(function (r) { return !seen[r.uplId]; });
+      if (gone.length > 5) throw new Error('This file is missing ' + gone.length + ' ' + kind + 's the book knows, so it looks like only part of the list. Export it again without any filter. Nothing was changed.');
+      var linked = {}; read_('Allocs', JR_ACOLS_).rows.forEach(function (a) { if (a.state !== 'void') linked[a.uplId] = 1; });
+      gone.forEach(function (r) { if (linked[r.uplId]) { n.kept++; out.push(r); } else n.dropped++; });
+      var day = function (r) { return String(r.date).slice(0, 10); };
+      out.sort(function (a, b) { return day(a) < day(b) ? 1 : day(a) > day(b) ? -1 : 0; });
+      var rows = (kind === 'invoice' ? out.concat(rest) : rest.concat(out)).map(function (r) { return C.map(function (c) { return c === 'total' || c === 'paid' || c === 'due' ? r2(r[c]) || 0 : String(r[c] == null ? '' : r[c]).replace(/^=/, ' ='); }); });
+      var sh = t.sh, had = sh.getLastRow() - 1, need = rows.length + 1 - sh.getMaxRows(); if (need > 0) sh.insertRowsAfter(sh.getMaxRows(), need);
+      var fmt = C.map(function (c) { return c === 'total' || c === 'paid' || c === 'due' ? '0.00' : '@'; });
+      sh.getRange(2, 1, rows.length, C.length).setNumberFormats(rows.map(function () { return fmt; })).setValues(rows);
+      if (had > rows.length) sh.getRange(rows.length + 2, 1, had - rows.length, C.length).clearContent();
+      n.total = out.length; n.open = out.filter(function (r) { return Number(r.due) > 0; }).length; n.due = r2(out.reduce(function (s, r) { return s + Number(r.due); }, 0)); return n;
+    });
+  }
+  return { saveInvoices: saveInvoices, boot: boot, save: save, remove: remove, restore: restore, addLines: addLines, skipLine: skipLine, saveSetting: saveSetting, mark: mark };
 })();
-var JR_BOOK_PUB_ = ['boot', 'save', 'remove', 'restore', 'addLines', 'skipLine', 'saveSetting', 'mark'];
+var JR_BOOK_PUB_ = ['boot', 'save', 'remove', 'restore', 'addLines', 'skipLine', 'saveSetting', 'mark', 'saveInvoices'];
