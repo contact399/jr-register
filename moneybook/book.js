@@ -247,15 +247,29 @@ function accountsPage(A) {
 }
 function bankPage(td) {
   const sk = D.lines.filter(l => l.skip).sort((a, b) => b.date.localeCompare(a.date));
-  return `<div class="head"><h2>Bank lines to sort</h2><span><label for="files" class="sm">Upload statements (CSV or PDF)<input type="file" id="files" multiple accept=".csv,.pdf,text/csv,application/pdf"></label></span></div><p class="mut sm" style="margin:0 0 14px">Upload as often as you like, even if the dates overlap. Lines already here are left out.</p>
+  return `<div class="head"><h2>Bank lines to sort</h2><span><label for="files" class="sm">Upload statements (CSV or PDF)<input type="file" id="files" multiple accept=".csv,.pdf,.xls,.xlsx,text/csv,application/pdf"></label></span></div><p class="mut sm" style="margin:0 0 14px">Upload as often as you like, even if the dates overlap. Lines already here are left out.</p>
   <div id="imp">${impBox()}</div>${td.slice(0, 40).map(l => {
     const c = cands(l), p = !c.length && past(l), v = l.amount;
     return `<div class="line"><div class="t"><span><b>${esc(guess(l) || C.counterparty(l.description) || 'Bank line')}</b><small>${dlab(l.date)} · ${esc(l.account)}</small><small>${esc(l.description.slice(0, 160))}</small></span><span class="num ${col(v)}">${v > 0 ? '+' : '−'}${m(v)}</span></div><div class="ch">${c.map(e => `<button class="go" data-link="${esc(l.hash)}" data-e="${e.id}">It’s already here: ${esc(title(e))}, ${dlab(e.date)}</button>`).join('')}${p ? `<button class="go" data-past="${esc(l.hash)}">Same as last time: ${esc(title(p))}, ${esc(reason(p))}</button>` : ''}${[[v > 0 ? 'in' : 'out', v > 0 ? 'Money in' : 'Money out'], ['loan', 'Loan'], ['swap', 'Swap'], ['move', 'My own transfer'], ['deal', 'Complex']].map(([k, x]) => `<button data-sort="${k}" data-h="${esc(l.hash)}">${x}</button>`).join('')}<button data-skip="${esc(l.hash)}">Skip</button></div></div>`; }).join('') || '<p>Nothing to sort.</p>'}${td.length > 40 ? `<p class="mut">${td.length - 40} more after these.</p>` : ''}
   ${sk.length ? `<h2 class="s">Skipped</h2>${sk.slice(0, 50).map(l => `<div class="r"><span>${esc(C.counterparty(l.description))}<small>${dlab(l.date)} · ${esc(l.account)}</small></span><span class="num">${sg(l.amount)} <button data-skip="${esc(l.hash)}">Put back</button></span></div>`).join('')}` : ''}`;
 }
+/* Uploadify's exports, dropped in here or on Bank lines, update the invoice and purchase list */
+let UPS = [];
+const isExport = f => /\.xlsx?$/i.test(f.name);
+async function readExports(fs) {
+  UPS = fs.map(f => ({ n: f.name, t: 'Reading…' })); view = 'upl'; draw();
+  for (let i = 0; i < fs.length; i++) {
+    try { const x = await MBExports.read(fs[i]); UPS[i].t = 'Saving…'; draw(); const r = await call('saveInvoices', x.kind, x.rows), w = x.kind === 'invoice' ? 'Invoices' : 'Purchases';
+      UPS[i].t = `${w} updated: ${r.added} new, ${r.changed} changed${r.dropped ? `, ${r.dropped} deleted in Uploadify` : ''}. ${r.open} open, ${sg(r.due)} due in all.`; UPS[i].ok = 1; }
+    catch (e) { UPS[i].t = e.message; }
+  }
+  try { await load(); } catch (e) { draw(); toast(e.message); }
+}
+const listAge = k => { const a = D.inv.filter(i => i.kind === k).reduce((a, i) => stamp(i.at) > a ? stamp(i.at) : a, ''); return a ? dlab(a.slice(0, 10)) + a.slice(10, 16) : 'never'; };
+const upBox = () => `<div class="box"><label for="xfiles">Update invoices and purchases from Uploadify<input type="file" id="xfiles" multiple accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label><p class="sm mut" style="margin:10px 0 0">In Uploadify, open Accounting and press Export, once under Invoices and once under Purchases. Then pick both files here.</p><p class="sm" style="margin:6px 0 0">Invoices last updated ${listAge('invoice')}. Purchases ${listAge('purchase')}.</p>${UPS.map(u => `<p style="margin:10px 0 0" class="${u.ok || /…$/.test(u.t) ? '' : 'minus'}" role="status"><b>${esc(u.t)}</b><br><span class="mut sm">${esc(u.n)}</span></p>`).join('')}</div>`;
 function uplPage() {
   const J = jobs(), li = (j, d) => `<div class="r"><span><b>${esc(j.x)}</b><small>${esc(j.y)} · ${dlab(j.e.date)}</small></span><button data-done="${esc(j.k)}">${d ? 'Put back' : 'Done'}</button></div>`, a = J.filter(j => !D.done[j.k] && !j.ok), ok = J.filter(j => !D.done[j.k] && j.ok), b = J.filter(j => D.done[j.k]);
-  return `<div class="head"><h2>To enter in Uploadify</h2>${a.length ? '<button id="cpy">Copy list for Shivansh</button>' : ''}</div><p class="mut" style="margin:0 0 10px">Press Done once you’ve seen it in Uploadify.</p>${a.map(j => li(j)).join('') || '<p>Nothing to enter. Payments you tie to an invoice show up here.</p>'}${ok.length ? `<h2 class="s">Already in Uploadify</h2><p class="mut sm" style="margin:4px 0 8px">Uploadify shows these paid, so there’s nothing to enter.</p>${ok.map(j => li(j)).join('')}` : ''}${b.length ? `<h2 class="s">Done</h2>${b.slice(0, 50).map(j => li(j, 1)).join('')}` : ''}`;
+  return `${upBox()}<div class="head"><h2>To enter in Uploadify</h2>${a.length ? '<button id="cpy">Copy list for Shivansh</button>' : ''}</div><p class="mut" style="margin:0 0 10px">Press Done once you’ve seen it in Uploadify.</p>${a.map(j => li(j)).join('') || '<p>Nothing to enter. Payments you tie to an invoice show up here.</p>'}${ok.length ? `<h2 class="s">Already in Uploadify</h2><p class="mut sm" style="margin:4px 0 8px">Uploadify shows these paid, so there’s nothing to enter.</p>${ok.map(j => li(j)).join('')}` : ''}${b.length ? `<h2 class="s">Done</h2>${b.slice(0, 50).map(j => li(j, 1)).join('')}` : ''}`;
 }
 function zohoPage(z) {
   const li = (e, b) => `<div class="r"><button class="link" style="text-align:left;color:inherit" data-open="${e.id}"><b>${esc(e.who)}</b> <span class="num">${m(amt(e.amt))}</span><small>${esc(zKind(e) === 'broker' ? 'Broker deal' : e.xt || 'No type yet')} · ${esc(e.acct)} · ${dlab(e.date)}${e.note ? ' · ' + esc(e.note) : ''}</small></button>${b ? `<button data-done="${esc(zKey(e))}">${b}</button>` : ''}</div>`;
@@ -393,7 +407,7 @@ function others() {
   /* fully matched here already: say which payment used it, so it doesn't look missing */
   const used = D.inv.filter(i => i.kind === kd && i.total > 0 && room(i, F.id) <= 0 && (s ? hit(i) || sv && i.total === sv : mine(i))).map(i => ({ i, e: D.entries.filter(e => e.id !== F.id && e.pays?.[i.key]) })).filter(x => x.e.length);
   const key = g.map(x => x[1].map(i => i.key).join()).join('|') + '|' + F.id + '|' + used.map(x => x.i.key).join(); if (R.dataset.k === key) return; R.dataset.k = key;
-  R.innerHTML = g.filter(x => x[1].length).map(x => `<p class="gh">${esc(x[0])} (${x[1].length})</p>${x[1].map(i => tickRow(i, 1)).join('')}`).join('') + (used.length ? `<p class="gh">Already matched in this book (${used.length})</p>${used.map(({ i, e }) => `<div class="tk" style="grid-template-columns:minmax(0,1fr) auto;padding:8px 0"><span><b>${esc(i.who)}</b> ${esc(label(i.key))}<br><span class="mut sm">${e.map(x => `Used by ${m(amt(x.amt))} from ${esc(x.who)}, ${dlab(x.date)}`).join('<br>')}</span></span><b class="num mut">${m(i.total)}</b></div>`).join('')}<p class="mut sm" style="margin:0 0 10px">Wrong one? Open that payment in the Day book and tick a different invoice.</p>` : '') || `<p class="mut" style="margin:10px 0">Nothing matches. If it was made today, ask Claude to refresh the invoices.</p>`;
+  R.innerHTML = g.filter(x => x[1].length).map(x => `<p class="gh">${esc(x[0])} (${x[1].length})</p>${x[1].map(i => tickRow(i, 1)).join('')}`).join('') + (used.length ? `<p class="gh">Already matched in this book (${used.length})</p>${used.map(({ i, e }) => `<div class="tk" style="grid-template-columns:minmax(0,1fr) auto;padding:8px 0"><span><b>${esc(i.who)}</b> ${esc(label(i.key))}<br><span class="mut sm">${e.map(x => `Used by ${m(amt(x.amt))} from ${esc(x.who)}, ${dlab(x.date)}`).join('<br>')}</span></span><b class="num mut">${m(i.total)}</b></div>`).join('')}<p class="mut sm" style="margin:0 0 10px">Wrong one? Open that payment in the Day book and tick a different invoice.</p>` : '') || `<p class="mut" style="margin:10px 0">Nothing matches. If it’s new, upload a fresh Uploadify export on the For Uploadify page.</p>`;
   $('iqn').textContent = `${all.filter(i => !paidUp(i)).length} open and ${all.filter(paidUp).length} paid, from Uploadify ${stamp(all.reduce((a, i) => stamp(i.at) > a ? stamp(i.at) : a, '')).slice(0, 16)}.`;
 }
 function eff() {
@@ -462,7 +476,7 @@ document.addEventListener('input', ev => {
   $('err').textContent = ''; if (d.k === 'k') { form(); $('k' + d.l).focus(); } else eff();
 });
 document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.id === 'pq' && pq.trim()) { const b = $('pl').querySelector('[data-who]'); if (b) b.click(); } });
-document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'files' && t.files.length) readFiles(t.files); else if (t.dataset.ia) { const f = IMP[t.dataset.ia]; f.account = t.value; prep(f); draw(); } });
+document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'xfiles' && t.files.length) readExports([...t.files]); else if (t.id === 'files' && t.files.length) { const x = [...t.files].filter(isExport), b = [...t.files].filter(f => !isExport(f)); if (b.length) readFiles(b); if (x.length) readExports(x); } else if (t.dataset.ia) { const f = IMP[t.dataset.ia]; f.account = t.value; prep(f); draw(); } });
 document.addEventListener('submit', ev => {
   if (!['fm', 'setf'].includes(ev.target.id)) return; ev.preventDefault();
   if (ev.target.id === 'fm') { const e = bad(); if (e) { $('err').textContent = e; return; } const b = $('save'); b.textContent = 'Saving…'; run(async () => { await saveEntry(tidy(F)); F0 = ''; F = null; $('dlg').close(); }, b).then(() => { if (b.isConnected) b.textContent = 'Save'; }); return; }
@@ -473,7 +487,7 @@ document.addEventListener('submit', ev => {
 });
 document.addEventListener('click', ev => {
   const t = ev.target.closest('button'); if (!t || !D && t.id !== 'out' && t.id !== 'refresh' && t.id !== 'again') return; const d = t.dataset;
-  if (d.nav) { if (view !== d.nav) { pq = ''; SET = null; if (d.nav === 'bank') IMP = IMP.filter(f => !f.done); } view = d.nav; who = null; draw(); }
+  if (d.nav) { if (view !== d.nav) { pq = ''; SET = null; if (d.nav === 'bank') IMP = IMP.filter(f => !f.done); UPS = []; } view = d.nav; who = null; draw(); }
   else if (d.who) { view = 'people'; who = d.who; draw(); scrollTo(0, 0); }
   else if (d.new) show(fresh(d.new, d.for ? { who, ...(d.new === 'out' ? { why: 'owe' } : {}) } : {}));
   else if (d.loan) show(fresh('loan', { dir: d.loan, who: d.n }));
