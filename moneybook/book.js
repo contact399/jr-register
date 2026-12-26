@@ -38,7 +38,7 @@ const START = [['I paid someone on another person’s account', () => [pay(AN()[
 /* Setup starts from the account list in the private Sheet. */
 const first = () => ({ start: '2027-01-01', accounts: D.accounts.map(a => ({ n: a.kind === 'cash' ? 'Rokar (cash)' : a.kind === 'savings' ? a.bank + ' savings' : a.kind === 'card' ? a.bank + ' card' : a.bank, k: a.key, open: 0 })) });
 
-let D = null, F = null, F0 = '', view = 'day', who = null, q = '', more = 100, undo = null, tt, busy = false, IMP = [], SET = null, loadedAt = 0;
+let D = null, F = null, F0 = '', view = 'day', who = null, q = '', pq = '', more = 100, undo = null, tt, busy = false, IMP = [], SET = null, loadedAt = 0;
 
 /* ---------- names ---------- */
 const accts = () => D.setup?.accounts || [];
@@ -173,6 +173,21 @@ function book() {
   const s = q.trim().toLowerCase(), n = amt(s), L = sorted().filter(e => !s || (title(e) + ' ' + sub(e) + ' ' + (e.note || '') + ' ' + (e.amt || '') + ' ' + (e.gave || '')).toLowerCase().includes(s) || (n && [e.amt, e.gave, e.got, ...(e.lines || []).map(l => l.amt)].some(x => amt(x) === n))); let d = '';
   return (L.slice(0, more).map(e => (e.date !== d ? (d = e.date, `<p class="day">${dlab(d)}</p>`) : '') + row(e)).join('') || `<p class="mut">${s ? 'Nothing matches that search.' : 'No entries yet. Use the buttons above to add the first one.'}</p>`) + (L.length > more ? '<button id="more" style="margin-top:14px">Show more</button>' : '');
 }
+/* People page: everyone with a balance or open invoices; a search also looks at other names and everyone else the book knows. */
+function plist() {
+  const P = sum(D.entries).P, s = pq.trim().toLowerCase(), all = Object.entries(P).sort((a, b) => Math.abs(net(b[1])) - Math.abs(net(a[1])));
+  const rest = known().filter(n => !find(P, n) && (s || invNet(n))).map(n => [n, null]), other = n => Object.keys(ALIAS).filter(a => same(ALIAS[a], n));
+  const l = [...all, ...rest].filter(([n]) => !s || n.toLowerCase().includes(s) || other(n).some(a => a.includes(s))).sort((a, b) => s ? !a[0].toLowerCase().startsWith(s) - !b[0].toLowerCase().startsWith(s) : 0);
+  return l.slice(0, 200).map(prow).join('') || `<p class="mut">${s ? 'No one by that name. Try part of the name or the company.' : 'People show up here once you add an entry with their name.'}</p>`;
+}
+/* How a person's balance came about, in totals that add up to it. Loans have their own page. */
+function totals(p) {
+  const g = {}, add = (k, v) => g[k] = r2((g[k] || 0) + v);
+  for (const e of D.entries) for (const l of legs(e)) if (l.p && same(l.p, who) && l.b === 'bal') add(e.t === 'in' ? 'Received' : e.t === 'out' ? 'Paid out' : e.t === 'shift' ? (same(e.from, who) ? `Moved to ${e.to}` : `Moved from ${e.from}`) : e.t === 'open' ? 'Opening balance' : e.t === 'use' ? 'Used for a sale' : e.t === 'swap' ? 'Swaps' : 'Complex deals', l.v);
+  const k = Object.keys(g).filter(x => g[x]); if (k.length < 2) return '';
+  const o = ['Opening', 'Received', 'Paid out', 'Used', 'Swaps', 'Complex', 'Moved'], at = x => o.findIndex(y => x.startsWith(y));
+  return `<div class="box" style="max-width:560px"><b>How it adds up</b>${k.sort((a, b) => at(a) - at(b) || a.localeCompare(b)).map(x => `<div class="r" style="padding:7px 0"><span>${esc(x)}</span><span class="num ${col(g[x])}">${g[x] > 0 ? '+' : '−'}${m(g[x])}</span></div>`).join('')}<div class="r" style="padding:7px 0;border-top:2px solid var(--ink)"><b>${p.bal < 0 ? 'Still held, you owe' : p.bal > 0 ? 'Still owes you' : 'Nothing left'}</b><span class="num ${col(p.bal)}">${m(p.bal)}</span></div></div>`;
+}
 function draw() {
   if (!D) return; names();
   if (!D.setup) { view = 'setup'; }
@@ -185,7 +200,7 @@ function draw() {
   const tot = `<div class="tot"><div>People owe you<span class="big plus">${T(v => v > 0)}</span></div><div>You owe people<span class="big minus">${T(v => v < 0)}</span></div></div>`;
   $('view').innerHTML = ({
     day: () => `<div class="cols"><section><div class="head"><h2>Day book</h2><input id="q" type="search" placeholder="Search name or amount" aria-label="Search entries" value="${esc(q)}"></div><div id="bl">${book()}</div></section><section><h2>Who owes what</h2>${tot}${pl.filter(x => net(x[1])).map(prow).join('') || '<p class="mut">Nobody owes anything yet.</p>'}</section></div>`,
-    people: () => who ? person(P) : `<h2>People</h2>${tot}${[...pl, ...known().filter(n => !find(P, n) && invNet(n)).map(n => [n, null])].map(prow).join('') || '<p class="mut">People show up here once you add an entry with their name.</p>'}`,
+    people: () => who ? person(P) : `<div class="head"><h2>People</h2><input id="pq" type="search" placeholder="Search a name or company" aria-label="Search people" value="${esc(pq)}" autocomplete="off"></div>${tot}<div id="pl">${plist()}</div>`,
     loans, accounts: () => accountsPage(A), bank: () => bankPage(td), upl: uplPage, zoho: () => zohoPage(zl), setup: setupPage }[view])();
 }
 function person(P) {
@@ -195,13 +210,14 @@ function person(P) {
     const line = (t, x, r) => `<button class="r" data-open="${e.id}"><span><b>${esc(t)}</b><small>${dlab(e.date)}${e.note ? ' · ' + esc(e.note) : ''}</small></span><span class="num">${x}<small>${r}</small></span></button>`;
     return (covers && e.t !== 'use' ? line(`${e.t === 'in' ? 'Paid' : 'I paid'} ${nos(e)}`, m(total(e.pays)), 'on Uploadify') : '') + ls.map(l => {
       run = r2(run + l.v);
-      const t = l.fee ? 'Swap: fee' : e.t === 'use' ? (nos(e) ? `Money held, used for ${nos(e)}` : 'Sale, paid from money held') : e.why === 'inv' ? 'Extra, over the invoice' : e.t === 'deal' ? e.name || 'Deal' : e.t === 'shift' ? (same(e.from, who) ? `Moved to ${e.to}` : `Moved from ${e.from}`) : e.t === 'swap' ? (l.v > 0 ? 'Swap: I gave' : 'Swap: I got') : e.t === 'open' ? 'Opening balance' : reason(e);
+      const t = l.fee ? 'Swap: fee' : e.t === 'use' ? (nos(e) ? `Money held, used for ${nos(e)}` : 'Sale, paid from money held') : e.why === 'inv' ? 'Extra, over the invoice' : e.t === 'deal' ? e.name || 'Deal' : e.t === 'shift' ? (same(e.from, who) ? `Moved to ${e.to}` : `Moved from ${e.from}`) : e.t === 'swap' ? (l.v > 0 ? 'Swap: I gave' : 'Swap: I got') : e.t === 'open' ? 'Opening balance' : reason(e.c && same(e.c, who) ? { ...e, c: '' } : e);
       return line(t + (e.c && same(e.c, who) && !same(e.who, who) ? ` (${e.t === 'in' ? 'from' : 'to'} ${e.who})` : ''), `<span class="${col(l.v)}">${l.v > 0 ? '+' : '−'}${m(l.v)}</span>`, run ? m(run) + ' ' + says(run) : 'settled');
     }).reverse().join('');
   }).filter(Boolean).reverse().join('');
   const inv = [...openInv(who, 'invoice'), ...openInv(who, 'purchase')], off = D.inv.filter(i => same(i.who, who) && D.done['paid:' + i.key]);
   return `<button class="link" data-nav="people">Back to all people</button><h2>${esc(who)}</h2><div class="tot"><div>${v > 0 ? 'Owes you' : v < 0 ? 'You owe' : 'Settled'}<span class="big ${col(v)}">${m(v)}</span></div>${p.lg || p.lt ? `<div>Of that, loans<span class="big">${sg(p.lg + p.lt)}</span></div>` : ''}${iv ? `<div>Open invoices<span class="big ${col(iv)}">${m(iv)}</span></div><div>All together, ${says(r2(v + iv))}<span class="big ${col(r2(v + iv))}">${m(r2(v + iv))}</span></div>` : ''}</div>
   <div class="foot" style="margin:0 0 20px">${p.bal < 0 ? '<button class="go" style="flex:none" id="useit">Use for a sale</button>' : ''}${['in', 'out', 'swap', 'loan'].map(k => `<button data-new="${k}" data-for="1">${{ in: 'Money in', out: 'Money out', swap: 'Swap', loan: 'Loan' }[k]}</button>`).join('')}${p.bal ? '<button id="shift">Move to another person</button>' : ''}<button id="ren">Rename or merge</button></div>
+  ${totals(p)}
   ${inv.length || off.length ? `<h2>Open in Uploadify</h2><p class="mut sm" style="margin:4px 0 8px">Not part of the balance above. List last refreshed ${esc(stamp(inv[0]?.at || off[0]?.at).slice(0, 10))}.</p>${inv.map(i => `<div class="r"><span><b>${esc(label(i.key))}</b><small>${i.date ? dlab(i.date) : ''}${i.kind === 'purchase' ? ' · you owe' : ''}</small></span><span class="num">${m(due(i.key))} left <button data-paid="${esc(i.key)}">Already paid</button></span></div>`).join('')}${off.map(i => `<div class="r"><span class="mut">${esc(label(i.key))} marked as already paid</span><button data-paid="${esc(i.key)}">Put back</button></div>`).join('')}<h2 class="s">History</h2>` : ''}${es || '<p class="mut">No entries yet.</p>'}`;
 }
 function loans() {
@@ -406,6 +422,7 @@ $('acts').style.display = 'none';
 document.addEventListener('input', ev => {
   const t = ev.target, d = t.dataset;
   if (t.id === 'q') { q = t.value; more = 100; $('bl').innerHTML = book(); return; }
+  if (t.id === 'pq') { pq = t.value; $('pl').innerHTML = plist(); return; }
   if (t.id === 's-start') { SET.start = t.value; return; }
   if (d.s) { const a = SET.accounts[d.i]; if (d.s === 'k') a.k = t.value.replace(/\D/g, '') || a.k0 || a.k; else a[d.s] = t.value; return; }
   if (!F || !$('dlg').open) return;
@@ -414,6 +431,7 @@ document.addEventListener('input', ev => {
   else if (d.f) { F[d.f] = t.value; if (d.f === 'amt') F.auto = 0; if (d.f === 'xt') F.xa = 0; if (d.f === 'who') F.tick = []; } else if (d.l) F.lines[d.l][d.k] = t.value; else return;
   $('err').textContent = ''; if (d.k === 'k') { form(); $('k' + d.l).focus(); } else eff();
 });
+document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.id === 'pq' && pq.trim()) { const b = $('pl').querySelector('[data-who]'); if (b) b.click(); } });
 document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'files' && t.files.length) readFiles(t.files); else if (t.dataset.ia) { const f = IMP[t.dataset.ia]; f.account = t.value; prep(f); draw(); } });
 document.addEventListener('submit', ev => {
   if (!['fm', 'setf'].includes(ev.target.id)) return; ev.preventDefault();
@@ -425,7 +443,7 @@ document.addEventListener('submit', ev => {
 });
 document.addEventListener('click', ev => {
   const t = ev.target.closest('button'); if (!t || !D && t.id !== 'out' && t.id !== 'refresh' && t.id !== 'again') return; const d = t.dataset;
-  if (d.nav) { if (view !== d.nav) { SET = null; if (d.nav === 'bank') IMP = IMP.filter(f => !f.done); } view = d.nav; who = null; draw(); }
+  if (d.nav) { if (view !== d.nav) { pq = ''; SET = null; if (d.nav === 'bank') IMP = IMP.filter(f => !f.done); } view = d.nav; who = null; draw(); }
   else if (d.who) { view = 'people'; who = d.who; draw(); scrollTo(0, 0); }
   else if (d.new) show(fresh(d.new, d.for ? { who, ...(d.new === 'out' ? { why: 'owe' } : {}) } : {}));
   else if (d.loan) show(fresh('loan', { dir: d.loan, who: d.n }));
