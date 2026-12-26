@@ -118,8 +118,14 @@ function alloc(f) {
   const give = (i, want) => { const x = Math.max(0, Math.min(left, want, room(i, f.id))); if (x) o[i.key] = r2(x); left = r2(left - x); };
   l.filter(set).forEach(i => give(i, set(i))); l.filter(i => !set(i)).forEach(i => give(i, room(i, f.id))); return o;
 }
-const jobs = () => D.entries.flatMap(e => e.t === 'use' && !nos(e)
-  ? [{ k: jobKey(e, 'new', amt(e.amt)), e, x: `Make an invoice for ${e.who}, ${m(amt(e.amt))}${e.note ? ' (' + e.note + ')' : ''}`, y: `Mark ${m(e.h || amt(e.amt))} of it paid from money held` }]
+/* Sales with no invoice yet: "Sale, paid now" (not a broker deal, not refinery money, not unticked in the entry) and held money used for a sale. */
+const melt = n => !!C.knownName(n, true);
+const noInv = e => e.t === 'use' ? !nos(e) : e.t === 'in' && e.why === 'sale' && !e.z && !e.ni && !melt(e.who);
+const newKey = e => e.t === 'use' ? jobKey(e, 'new', amt(e.amt)) : e.id + ':new';
+/* Invoices already in the list that could be this sale's: the same amount still free, and the same person or a date close to it. */
+const maybe = e => D.inv.filter(i => i.kind === 'invoice' && room(i) === amt(e.amt) && (same(i.who, canon(e.who)) || i.who !== 'No name' && i.date && gap(i.date, e.date) <= 30)).sort((a, b) => same(b.who, canon(e.who)) - same(a.who, canon(e.who)) || gap(a.date, e.date) - gap(b.date, e.date)).slice(0, 2);
+const jobs = () => D.entries.flatMap(e => noInv(e)
+  ? [{ k: newKey(e), e, n: 1, x: `Make an invoice for ${e.who}, ${m(amt(e.amt))}${e.note ? ' (' + e.note + ')' : ''}`, y: e.t === 'use' ? `Mark ${m(e.h || amt(e.amt))} of it paid from money held` : `Already paid, received in ${e.acct}` }]
   : Object.entries(e.pays || {}).map(([n, v]) => ({ k: jobKey(e, n, v), e, x: `Record ${m(v)} on ${label(n)}, ${invWho(e, n)}`, ok: (i => { const s = i && shown(i); return !!(s && s.all && s.in >= s.all); })(D.inv.find(i => i.key === n)), y: '' + (same(invWho(e, n), e.who) ? '' : `Paid by ${e.who} · `) + (e.t === 'use' ? 'Paid from money held, no new cash' : e.t === 'out' ? `Paid from ${e.acct}` : `Received in ${e.acct}`) }))).sort((a, b) => b.e.date.localeCompare(a.e.date));
 
 /* ---------- for Zoho ---------- */
@@ -169,7 +175,7 @@ function past(l) {     // how the last line from the same payer or payee was sor
 }
 const fromLine = (l, t, o = {}) => fresh(t, { date: l.date, ln: [l.hash], amt: String(Math.abs(l.amount)), ...(t === 'move' ? l.amount > 0 ? { from: AN().find(a => a !== l.account), to: l.account } : { from: l.account, to: AN().find(a => a !== l.account) } : t === 'swap' ? l.amount > 0 ? { way: 'cash', got: String(l.amount), to: l.account, from: cashName(), gave: '' } : { way: 'check', gave: String(-l.amount), from: l.account, to: cashName(), got: '' }
   : t === 'deal' ? { lines: [{ ...(l.amount > 0 ? pay(guess(l), l.account) : pay(l.account, guess(l))), amt: String(Math.abs(l.amount)) }] } : { who: guess(l), acct: l.account, ...(t === 'loan' ? { dir: l.amount > 0 ? 'got' : 'gave' } : {}) }), ...o });
-const asPast = (l, e) => fromLine(l, e.t, e.t === 'move' ? { from: e.from, to: e.to } : { who: e.who, c: e.c || '', ...(e.t === 'loan' ? { dir: e.dir } : { why: e.why, xt: e.xt || '', z: e.z || 0 }) });
+const asPast = (l, e) => fromLine(l, e.t, e.t === 'move' ? { from: e.from, to: e.to } : { who: e.who, c: e.c || '', ...(e.t === 'loan' ? { dir: e.dir } : { why: e.why, xt: e.xt || '', z: e.z || 0, ni: e.ni || 0 }) });
 
 /* ---------- words ---------- */
 const title = e => e.t === 'deal' ? e.name || 'Deal' : e.t === 'move' || e.t === 'shift' ? `${e.from} to ${e.to}` : e.who;
@@ -183,7 +189,7 @@ const val = e => { if (e.t === 'deal') return ['', '']; if (e.t === 'swap') retu
 const sorted = () => [...D.entries].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 
 /* ---------- pages ---------- */
-const row = e => { const [v, c] = val(e); return `<button class="r" data-open="${e.id}"><span><b>${esc(title(e))}</b><small>${esc(sub(e))}${e.note ? ' · ' + esc(e.note) : ''}</small></span><span class="num ${c}">${v}</span></button>`; };
+const row = e => { const [v, c] = val(e); return `<button class="r" data-open="${e.id}"><span><b>${esc(title(e))}</b><small>${esc(sub(e))}${e.note ? ' · ' + esc(e.note) : ''}${noInv(e) && !D.done[newKey(e)] ? ' · <b>no invoice yet</b>' : ''}</small></span><span class="num ${c}">${v}</span></button>`; };
 /* Everything between Karan and one person: open Uploadify invoices and purchases, plus money on account and loans from this book. all is the one figure the lists go by. */
 const side = (n, k) => r2(D.inv.filter(i => i.kind === k && same(i.who, n)).reduce((s, i) => s + due(i.key), 0));
 const stand = (n, p) => { const o = { inv: side(n, 'invoice'), pur: -side(n, 'purchase') || 0, bal: p?.bal || 0, loan: p ? r2(p.lg + p.lt) : 0 }; return { ...o, all: r2(o.inv + o.pur + o.bal + o.loan) }; };
@@ -285,9 +291,10 @@ async function readExports(fs) {
 }
 const listAge = k => { const a = D.inv.filter(i => i.kind === k).reduce((a, i) => stamp(i.at) > a ? stamp(i.at) : a, ''); return a ? dlab(a.slice(0, 10)) + a.slice(10, 16) : 'never'; };
 const upBox = () => `<div class="box"><label for="xfiles">Update invoices and purchases from Uploadify<input type="file" id="xfiles" multiple accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label><p class="sm mut" style="margin:10px 0 0">In Uploadify, open Accounting and press Export, once under Invoices and once under Purchases. Then pick both files here.</p><p class="sm" style="margin:6px 0 0">Invoices last updated ${listAge('invoice')}. Purchases ${listAge('purchase')}.</p>${UPS.map(u => `<p style="margin:10px 0 0" class="${u.ok || /…$/.test(u.t) ? '' : 'minus'}" role="status"><b>${esc(u.t)}</b><br><span class="mut sm">${esc(u.n)}</span></p>`).join('')}</div>`;
+const UPNEW = 'https://app.uploadify.ai/customers/invoice/create';
 function uplPage() {
-  const J = jobs(), li = (j, d) => `<div class="r"><span><b>${esc(j.x)}</b><small>${esc(j.y)} · ${dlab(j.e.date)}</small></span><button data-done="${esc(j.k)}">${d ? 'Put back' : 'Done'}</button></div>`, a = J.filter(j => !D.done[j.k] && !j.ok), ok = J.filter(j => !D.done[j.k] && j.ok), b = J.filter(j => D.done[j.k]);
-  return `${upBox()}<div class="head"><h2>To enter in Uploadify</h2>${a.length ? '<button id="cpy">Copy list for Shivansh</button>' : ''}</div><p class="mut" style="margin:0 0 10px">Press Done once you’ve seen it in Uploadify.</p>${a.map(j => li(j)).join('') || '<p>Nothing to enter. Payments you tie to an invoice show up here.</p>'}${ok.length ? `<h2 class="s">Already in Uploadify</h2><p class="mut sm" style="margin:4px 0 8px">Uploadify shows these paid, so there’s nothing to enter.</p>${ok.map(j => li(j)).join('')}` : ''}${b.length ? `<h2 class="s">Done</h2>${b.slice(0, 50).map(j => li(j, 1)).join('')}` : ''}`;
+  const J = jobs(), li = (j, d) => `<div class="r"><button class="link" style="text-align:left;color:inherit" data-open="${j.e.id}"><b>${esc(j.x)}</b><small>${esc(j.y)} · ${dlab(j.e.date)}</small></button><button data-done="${esc(j.k)}">${d ? 'Put back' : 'Done'}</button>${j.n ? `<div class="ch" style="grid-column:1/-1;margin:0">${d ? '' : `<a class="btn" href="${UPNEW}" target="_blank" rel="noopener">Make it in Uploadify</a>`}${maybe(j.e).map(i => `<button data-isinv="${esc(i.key)}" data-e="${j.e.id}">Already invoiced as ${esc(label(i.key))}, ${esc(i.who)}</button>`).join('')}</div>` : ''}</div>`, a = J.filter(j => !D.done[j.k] && !j.ok), ok = J.filter(j => !D.done[j.k] && j.ok), b = J.filter(j => D.done[j.k]);
+  return `${upBox()}<div class="head"><h2>To enter in Uploadify</h2>${a.length ? '<button id="cpy">Copy list for Shivansh</button>' : ''}</div><p class="mut" style="margin:0 0 10px">Tap a line to see the entry it came from. Press Done once you’ve seen it in Uploadify.</p>${a.map(j => li(j)).join('') || '<p>Nothing to enter. Payments you tie to an invoice, and sales with no invoice yet, show up here.</p>'}${ok.length ? `<h2 class="s">Already in Uploadify</h2><p class="mut sm" style="margin:4px 0 8px">Uploadify shows these paid, so there’s nothing to enter.</p>${ok.map(j => li(j)).join('')}` : ''}${b.length ? `<h2 class="s">Done</h2>${b.slice(0, 50).map(j => li(j, 1)).join('')}` : ''}`;
 }
 function zohoPage(z) {
   const li = (e, b) => `<div class="r"><button class="link" style="text-align:left;color:inherit" data-open="${e.id}"><b>${esc(e.who)}</b> <span class="num">${m(amt(e.amt))}</span><small>${esc(zKind(e) === 'broker' ? 'Broker deal' : e.xt || 'No type yet')} · ${esc(e.acct)} · ${dlab(e.date)}${e.note ? ' · ' + esc(e.note) : ''}</small></button>${b ? `<button data-done="${esc(zKey(e))}">${b}</button>` : ''}</div>`;
@@ -356,7 +363,7 @@ function form() {
   const t = F.t, A = inp('amt', 'Amount', 'placeholder="5,000 or 5k"'), W = l => inp('who', l, 'list="ppl"'), DT = inp('date', 'Date', 'type="date"'); let b;
   const onWhose = () => ONACC.includes(F.why) ? inp('c', 'On whose account?', 'list="ppl" placeholder="Same person"') : '';
   const broker = w => F.why === w ? `<label for="f-z" class="tk"><input type="checkbox" id="f-z" ${F.z ? 'checked' : ''}><span>Broker deal, goes to Zoho</span></label>` : '';
-  if (t === 'in') b = `<div class="g">${W('Who paid?')}${A}${sel('acct', 'Into')}${DT}</div><b class="sm">What is it for?</b>${chips('why', WHY.in)}<div id="tl"></div>${broker('sale')}${onWhose()}`;
+  if (t === 'in') b = `<div class="g">${W('Who paid?')}${A}${sel('acct', 'Into')}${DT}</div><b class="sm">What is it for?</b>${chips('why', WHY.in)}<div id="tl"></div>${F.why === 'sale' ? `<label for="f-ni" class="tk" id="nil"><input type="checkbox" id="f-ni" ${F.ni ? '' : 'checked'}><span>No invoice yet, remind me to make it in Uploadify</span></label>` : ''}${broker('sale')}${onWhose()}`;
   if (t === 'out') b = `<div class="g">${W('Who did you pay?')}${A}${sel('acct', 'From')}${DT}</div><b class="sm">What is it for?</b>${chips('why', WHY.out)}<div id="tl"></div>${F.why === 'exp' ? `<label for="f-xt">What kind of expense?<select id="f-xt" data-f="xt"><option value="">Pick one</option>${XT.map(x => `<option ${F.xt === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>` : ''}${broker('buy')}${onWhose()}`;
   if (t === 'loan') b = `${chips('dir', LOAN)}<div class="g">${W('Who?')}${A}${sel('acct', F.dir === 'gave' || F.dir === 'paid' ? 'From' : 'Into')}${DT}</div>`;
   if (t === 'move') b = `<div class="g">${sel('from', 'From')}${sel('to', 'To')}${A}${DT}</div>`;
@@ -418,7 +425,7 @@ function ticks() {
   const n = F.who.trim(), k = canon(F.who).toLowerCase() + '|' + F.t, kd = kindOf(F);
   if (T.dataset.k !== k) {
     const keep = $('iq')?.value || ''; T.dataset.k = k;
-    T.innerHTML = (F.t === 'use' && n ? `<p style="margin:0 0 10px">You hold <b>${m(held(canon(F.who), F.id))}</b> for them.</p>` : '') + `<label for="iq">${F.t === 'use' ? 'Which invoice? Leave blank if there isn’t one yet.' : `Which ${kd}? Tick one or more.`}<input id="iq" type="search" autocomplete="off" placeholder="Search number, name or amount" value="${esc(keep)}"></label><div id="iqr" class="ilist" tabindex="0" aria-label="Uploadify list"></div><p class="mut sm" id="iqn" style="margin:6px 0 0"></p>`;
+    T.innerHTML = (F.t === 'use' && n ? `<p style="margin:0 0 10px">You hold <b>${m(held(canon(F.who), F.id))}</b> for them.</p>` : '') + `<label for="iq">${F.t === 'use' ? 'Which invoice? Leave blank if there isn’t one yet.' : `Which ${kd}? Tick one or more.`}<input id="iq" type="search" autocomplete="off" placeholder="Search number, name or amount" value="${esc(keep)}"></label><div id="iqr" class="ilist" tabindex="0" aria-label="Uploadify list"></div><p class="mut sm" id="iqn" style="margin:6px 0 0"></p>${F.t === 'in' ? '<button type="button" id="noinv" style="margin-top:8px">No invoice yet, remind me to make it</button>' : ''}`;
   }
   others();
 }
@@ -435,6 +442,7 @@ function others() {
 }
 function eff() {
   ticks(); if (F.t === 'use' || F.why === 'inv') { F.pays = alloc(F); for (const e of document.querySelectorAll('[data-part]')) e.placeholder = F.pays[e.dataset.part] ? m(F.pays[e.dataset.part]) : 'Nothing left for it'; } else { delete F.pays; delete F.tick; delete F.part; }
+  if ($('nil')) $('nil').style.display = F.z || melt(F.who) ? 'none' : '';
   if (F.why === 'exp' && (!F.xt || F.xa)) { F.xt = typeFor(F.who); F.xa = 1; $('f-xt').value = F.xt; }
   if (F.t === 'swap') { const g = amt(F.gave), h = amt(F.got); $('dif').innerHTML = g && h && g !== h ? `<b class="sm">The ${m(g - h)} difference is</b>${chips('dif', DIF)}` : ''; }
   const rest = D.entries.filter(e => e.id !== F.id), was = sum(rest), now = sum([...rest, F]), out = [], kn = known();
@@ -450,7 +458,7 @@ function eff() {
 }
 /* Names are saved the way the book already spells them, and blanks and helper fields are dropped. */
 function tidy(f) {
-  const e = structuredClone(f); delete e.st; delete e.auto; delete e.part; delete e.xa; if (e.why !== 'exp' || !e.xt) delete e.xt; if (!zKind(e) || !e.z) delete e.z; if (e.rec === undefined) delete e.rec;
+  const e = structuredClone(f); delete e.st; delete e.auto; delete e.part; delete e.xa; if (e.why !== 'exp' || !e.xt) delete e.xt; if (!zKind(e) || !e.z) delete e.z; if (e.why !== 'sale' || !e.ni) delete e.ni; if (e.rec === undefined) delete e.rec;
   for (const k of ['who', 'c', 'from', 'to']) if (typeof e[k] === 'string' && !(e.t === 'swap' && k !== 'who') && e.t !== 'move') e[k] = e[k].trim() ? canon(e[k]) : '';
   if (e.lines) e.lines = e.lines.map(l => ({ k: l.k, a: acc(l.a) || canon(l.a), b: TWO.includes(l.k) ? acc(l.b) || canon(l.b) : '', c: l.k === 'paid' && l.c?.trim() ? canon(l.c) : '', amt: String(amt(l.amt)) }));
   if (e.c && (same(e.c, e.who) || !ONACC.includes(e.why))) e.c = '';
@@ -493,7 +501,8 @@ document.addEventListener('input', ev => {
   if (d.s) { const a = SET.accounts[d.i]; if (d.s === 'k') a.k = t.value.replace(/\D/g, '') || a.k0 || a.k; else a[d.s] = t.value; return; }
   if (!F || !$('dlg').open) return;
   if (t.id === 'iq') { others(); return; }
-  if (t.id === 'f-z') { F.z = t.checked ? 1 : 0; return; }
+  if (t.id === 'f-z') { F.z = t.checked ? 1 : 0; eff(); return; }
+  if (t.id === 'f-ni') { F.ni = t.checked ? 0 : 1; return; }
   if (d.tick || d.part) { if (d.part) (F.part ??= {})[d.part] = t.value; else { F.tick = (F.tick || []).filter(x => x !== d.tick); if (t.checked) F.tick.push(d.tick); else if (F.part) delete F.part[d.tick]; }
     if (!F.ln && (!amt(F.amt) || F.auto)) { F.auto = 1; let x = r2(F.tick.reduce((a, n) => a + (amt(F.part?.[n]) || room(D.inv.find(i => i.key === n), F.id)), 0)); if (F.t === 'use') x = Math.min(x, held(canon(F.who), F.id)); F.amt = x ? x.toLocaleString('en-US') : ''; $('f-amt').value = F.amt; } }
   else if (d.f) { F[d.f] = t.value; if (d.f === 'amt') F.auto = 0; if (d.f === 'xt') F.xa = 0; if (d.f === 'who' && !F.tick?.length) F.tick = []; } else if (d.l) F.lines[d.l][d.k] = t.value; else return;
@@ -524,6 +533,7 @@ document.addEventListener('click', ev => {
   else if (d.st) { F.st = +d.st; F.lines = START[d.st][1](); form(); [...document.querySelectorAll('.ln input')].find(x => !x.value)?.focus(); }
   else if (d.rm) { F.lines.splice(d.rm, 1); form(); }
   else if (d.mean) { for (const k of ['who', 'c', 'from', 'to']) if (typeof F[k] === 'string' && same(canon(F[k]), d.was)) F[k] = d.mean; for (const l of F.lines || []) for (const k of ['a', 'b', 'c']) if (l[k] && same(canon(l[k]), d.was)) l[k] = d.mean; form(); }
+  else if (d.isinv) run(async () => { const e = structuredClone(D.entries.find(x => x.id === d.e)); if (e.t === 'in') e.why = 'inv'; delete e.ni; e.pays = { [d.isinv]: amt(e.amt) }; e.tick = [d.isinv]; await saveEntry(e, `Linked to ${label(d.isinv)}`); }, t);
   else if (d.link) run(async () => { const e = structuredClone(D.entries.find(x => x.id === d.e)); e.ln = [...(e.ln || []), d.link]; await saveEntry(e, 'Matched'); }, t);
   else if (d.past) { const l = lineBy(d.past), f = asPast(l, past(l)); F = f; const e = bad(); F = null; if (e) show(f); else run(() => saveEntry(tidy(f)), t); }
   else if (d.sort) show(fromLine(lineBy(d.h), d.sort));
@@ -538,6 +548,7 @@ document.addEventListener('click', ev => {
   else if (t.id === 'unl') { delete F.ln; form(); }
   else if (t.id === 'del') run(async () => { const e = D.entries.find(x => x.id === F.id); await drop(e); F0 = ''; F = null; $('dlg').close(); draw(); toast('Deleted', async () => { put([await call('restore', e.id)]); draw(); }); }, t);
   else if (t.id === 'undo') { const u = undo; $('toast').hidden = true; if (u) run(async () => u()); }
+  else if (t.id === 'noinv') { F.why = 'sale'; F.tick = []; F.part = {}; delete F.ni; F.z = 0; form(); $('f-ni').focus(); }
   else if (t.id === 'useit') show(fresh('use', { who }));
   else if (t.id === 'shift') { const b = find(sum(D.entries).P, who).bal, l = lastTo(who); show(fresh('shift', { from: who, to: l, amt: Math.abs(b).toLocaleString('en-US'), side: b > 0 ? 'owes' : 'iowe' })); }
   else if (t.id === 'mv') { const e = D.entries.find(x => x.id === F.id), p = e.c || e.who; show(fresh('shift', { from: p, to: lastTo(p), amt: e.amt, rec: amt(e.amt), side: e.t === 'in' ? 'iowe' : 'owes', note: `${e.t === 'in' ? 'Received from' : 'Paid to'} ${e.who}, ${dlab(e.date)}` })); }
