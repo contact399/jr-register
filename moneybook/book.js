@@ -108,7 +108,12 @@ const openInv = (n, kind, not) => D.inv.filter(i => i.kind === kind && same(i.wh
 const label = k => { const [n, d] = k.slice(1).split('@'); return (k[0] === 'P' ? 'purchase #' : '#') + n + (d ? ` (${d.slice(0, 4)})` : ''); };
 const nos = e => Object.keys(e.pays || {}).map(label).join(', ');
 const kindOf = f => f.t === 'out' ? 'purchase' : 'invoice';
-function alloc(f) { let left = amt(f.amt); const o = {}; for (const i of D.inv.filter(i => f.tick?.includes(i.key) && room(i, f.id) > 0).sort((a, b) => a.date.localeCompare(b.date))) if (left > 0) { const x = Math.min(left, room(i, f.id)); o[i.key] = x; left = r2(left - x); } return o; }
+/* Splits a payment over the ticked invoices: amounts typed for one go first, the rest fills the others, oldest first. */
+function alloc(f) {
+  let left = amt(f.amt); const o = {}, l = D.inv.filter(i => f.tick?.includes(i.key) && room(i, f.id) > 0).sort((a, b) => a.date.localeCompare(b.date)), set = i => amt(f.part?.[i.key]);
+  const give = (i, want) => { const x = Math.max(0, Math.min(left, want, room(i, f.id))); if (x) o[i.key] = r2(x); left = r2(left - x); };
+  l.filter(set).forEach(i => give(i, set(i))); l.filter(i => !set(i)).forEach(i => give(i, room(i, f.id))); return o;
+}
 const jobs = () => D.entries.flatMap(e => e.t === 'use' && !nos(e)
   ? [{ k: jobKey(e, 'new', amt(e.amt)), e, x: `Make an invoice for ${e.who}, ${m(amt(e.amt))}${e.note ? ' (' + e.note + ')' : ''}`, y: `Mark ${m(e.h || amt(e.amt))} of it paid from money held` }]
   : Object.entries(e.pays || {}).map(([n, v]) => ({ k: jobKey(e, n, v), e, x: `Record ${m(v)} on ${label(n)}, ${invWho(e, n)}`, ok: (i => { const s = i && shown(i); return !!(s && s.all && s.in >= s.all); })(D.inv.find(i => i.key === n)), y: '' + (same(invWho(e, n), e.who) ? '' : `Paid by ${e.who} · `) + (e.t === 'use' ? 'Paid from money held, no new cash' : e.t === 'out' ? `Paid from ${e.acct}` : `Received in ${e.acct}`) }))).sort((a, b) => b.e.date.localeCompare(a.e.date));
@@ -183,8 +188,9 @@ function book() {
 }
 /* People page: everyone with a balance or open invoices; a search also looks at other names and everyone else the book knows. */
 function plist() {
+  const paidHere = new Set(D.entries.flatMap(e => Object.keys(e.pays || {}).map(k => invWho(e, k).toLowerCase())));
   const P = sum(D.entries).P, s = pq.trim().toLowerCase(), all = Object.entries(P).sort((a, b) => Math.abs(net(b[1])) - Math.abs(net(a[1])));
-  const rest = known().filter(n => !find(P, n) && (s || invNet(n))).map(n => [n, null]), other = n => Object.keys(ALIAS).filter(a => same(ALIAS[a], n));
+  const rest = known().filter(n => !find(P, n) && (s || invNet(n) || paidHere.has(n.toLowerCase()))).map(n => [n, null]), other = n => Object.keys(ALIAS).filter(a => same(ALIAS[a], n));
   const l = [...all, ...rest].filter(([n]) => !s || n.toLowerCase().includes(s) || other(n).some(a => a.includes(s))).sort((a, b) => s ? !a[0].toLowerCase().startsWith(s) - !b[0].toLowerCase().startsWith(s) : 0);
   return l.slice(0, 200).map(prow).join('') || `<p class="mut">${s ? 'No one by that name. Try part of the name or the company.' : 'People show up here once you add an entry with their name.'}</p>`;
 }
@@ -226,7 +232,7 @@ function person(P) {
   return `<button class="link" data-nav="people">Back to all people</button><h2>${esc(who)}</h2><div class="tot"><div>${v > 0 ? 'Owes you' : v < 0 ? 'You owe' : 'Settled'}<span class="big ${col(v)}">${m(v)}</span></div>${p.lg || p.lt ? `<div>Of that, loans<span class="big">${sg(p.lg + p.lt)}</span></div>` : ''}${iv ? `<div>Open invoices<span class="big ${col(iv)}">${m(iv)}</span></div><div>All together, ${says(r2(v + iv))}<span class="big ${col(r2(v + iv))}">${m(r2(v + iv))}</span></div>` : ''}</div>
   <div class="foot" style="margin:0 0 20px">${p.bal < 0 ? '<button class="go" style="flex:none" id="useit">Use for a sale</button>' : ''}${['in', 'out', 'swap', 'loan'].map(k => `<button data-new="${k}" data-for="1">${{ in: 'Money in', out: 'Money out', swap: 'Swap', loan: 'Loan' }[k]}</button>`).join('')}${p.bal ? '<button id="shift">Move to another person</button>' : ''}<button id="ren">Rename or merge</button></div>
   ${totals(p)}
-  ${inv.length || off.length ? `<h2>Open in Uploadify</h2><p class="mut sm" style="margin:4px 0 8px">Not part of the balance above. List last refreshed ${esc(stamp(inv[0]?.at || off[0]?.at).slice(0, 10))}.</p>${inv.map(i => `<div class="r"><span><b>${esc(label(i.key))}</b><small>${i.date ? dlab(i.date) : ''}${i.kind === 'purchase' ? ' · you owe' : ''}</small></span><span class="num">${m(due(i.key))} left <button data-paid="${esc(i.key)}">Already paid</button></span></div>`).join('')}${off.map(i => `<div class="r"><span class="mut">${esc(label(i.key))} marked as already paid</span><button data-paid="${esc(i.key)}">Put back</button></div>`).join('')}<h2 class="s">History</h2>` : ''}${es || '<p class="mut">No entries yet.</p>'}`;
+  ${inv.length || off.length ? `<h2>Open in Uploadify</h2><p class="mut sm" style="margin:4px 0 8px">Not part of the balance above. List last refreshed ${esc(stamp(inv[0]?.at || off[0]?.at).slice(0, 10))}.</p>${inv.map(i => `<div class="r"><span><b>${esc(label(i.key))}</b><small>${i.date ? dlab(i.date) : ''}${i.kind === 'purchase' ? ' · you owe' : ''}</small></span><span class="num">${m(due(i.key))} left <button data-pay="${esc(i.key)}">${i.kind === 'purchase' ? 'Pay' : 'Get paid'}</button> <button data-paid="${esc(i.key)}">Already paid</button></span></div>`).join('')}${off.map(i => `<div class="r"><span class="mut">${esc(label(i.key))} marked as already paid</span><button data-paid="${esc(i.key)}">Put back</button></div>`).join('')}<h2 class="s">History</h2>` : ''}${es || '<p class="mut">No entries yet.</p>'}`;
 }
 function loans() {
   const G = {}; for (const e of D.entries) { const o = e.t === 'open' && (e.kind === 'lg' || e.kind === 'lt'); if (e.t !== 'loan' && !o) continue; const s = o ? e.kind : e.dir === 'gave' || e.dir === 'got' ? 'lg' : 'lt', n = canon(e.who), g = G[s + n.toLowerCase()] ??= { s, n, t: 0, b: 0 }; g[o || e.dir === 'gave' || e.dir === 'took' ? 't' : 'b'] += amt(e.amt); }
@@ -333,7 +339,7 @@ const inp = (k, l, x = '') => `<label for="f-${k}">${l}<input id="f-${k}" data-f
 const sel = (k, l) => `<label for="f-${k}">${l}<select id="f-${k}" data-f="${k}">${AN().map(o => `<option ${F[k] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
 const chips = (k, os) => `<div class="ch">${os.map(([v, l]) => `<button type="button" data-chip="${k}" data-v="${v}" class="${F[k] === v ? 'on' : ''}" aria-pressed="${F[k] === v}">${l}</button>`).join('')}</div>`;
 const isNew = () => !F.rev;
-function show(f) { F = f; form(); F0 = JSON.stringify(F); }
+function show(f) { F = f; if (f.pays && !f.part) { const a = alloc(f); if (Object.keys({ ...a, ...f.pays }).some(k => a[k] !== f.pays[k])) f.part = Object.fromEntries(Object.entries(f.pays).map(([k, v]) => [k, String(v)])); } form(); F0 = JSON.stringify(F); }
 function form() {
   const t = F.t, A = inp('amt', 'Amount', 'placeholder="5,000 or 5k"'), W = l => inp('who', l, 'list="ppl"'), DT = inp('date', 'Date', 'type="date"'); let b;
   const onWhose = () => ONACC.includes(F.why) ? inp('c', 'On whose account?', 'list="ppl" placeholder="Same person"') : '';
@@ -382,20 +388,25 @@ function bad() {
     if (ONACC.includes(F.why) && F.c?.trim() && acc(F.c)) return '“On whose account” needs a person, not one of your accounts.';
     if (F.why === 'exp' && !F.xt) return 'Pick what kind of expense it was.';
     if (F.why === 'inv' && !Object.keys(F.pays || {}).length) return `Tick the ${kindOf(F)} this pays. Search by number, name or amount.`;
+    if (F.tick?.length) {
+      let ps = 0; for (const k of F.tick) { const i = D.inv.find(x => x.key === k), t = F.part?.[k]?.trim(); if (!t) continue; if (!amt(t)) return `Check the amount for ${label(k)}.`; if (amt(t) > room(i, F.id)) return `Only ${m(room(i, F.id))} is left on ${label(k)}.`; ps = r2(ps + amt(t)); }
+      if (ps > v) return `The amounts add up to ${m(ps)}, but the payment is ${m(v)}.`;
+      const z = F.tick.find(k => !F.pays?.[k]); if (z) return `Nothing is left for ${label(z)}. Untick it, or put less on the others.`;
+    }
     if (F.t === 'use') { const H = held(canon(F.who), F.id), x = total(F.pays); if (!H) return `You’re not holding any money for ${F.who.trim()}.`; if (F.tick?.length && v > H) return `You only hold ${m(H)} for ${F.who.trim()}.`; if (F.tick?.length && v > x) return `Only ${m(x)} is left on what you ticked.`; }
     if (F.t === 'loan' && (F.dir === 'got' || F.dir === 'paid')) { const left = Math.abs(find(sum(D.entries.filter(e => e.id !== F.id)).P, canon(F.who))?.[F.dir === 'got' ? 'lg' : 'lt'] || 0); if (v > left) return left ? `Only ${m(left)} is left on that loan.` : `There is no open loan with ${F.who.trim()}.`; }
   }
   for (const a of new Set((F.ln || []).map(h => lineBy(h)?.account).filter(Boolean))) { const want = r2(F.ln.map(lineBy).filter(l => l?.account === a).reduce((s, l) => s + l.amount, 0)), got = effect(F, a); if (want !== got) return `The bank line says ${sg(want)} in ${a}, but this entry makes it ${sg(got)}.${isNew() ? '' : ' Fix it, or unlink it from the bank.'}`; }
   return '';
 }
-const tickRow = (i, nm) => { const p = paidUp(i), v = room(i, F.id); return `<label for="t${esc(i.key)}" class="tk"><input type="checkbox" id="t${esc(i.key)}" data-tick="${esc(i.key)}" ${F.tick?.includes(i.key) ? 'checked' : ''}><span>${nm ? `<b>${esc(i.who)}</b> ` : ''}${esc(label(i.key))}${i.date ? ', ' + dlab(i.date) : ''}${p ? ' <span class="mut sm">paid in Uploadify</span>' : ''}</span><b class="num">${m(v)}</b></label>`; };
+const tickRow = (i, nm) => { const p = paidUp(i), v = room(i, F.id), on = F.tick?.includes(i.key); return `${on ? '<div class="ton">' : ''}<label for="t${esc(i.key)}" class="tk"><input type="checkbox" id="t${esc(i.key)}" data-tick="${esc(i.key)}" ${F.tick?.includes(i.key) ? 'checked' : ''}><span>${nm ? `<b>${esc(i.who)}</b> ` : ''}${esc(label(i.key))}${i.date ? ', ' + dlab(i.date) : ''}${p ? ' <span class="mut sm">paid in Uploadify</span>' : ''}</span><b class="num">${m(v)}</b></label>${on ? `<label for="p${esc(i.key)}" class="part">Amount for this one<input id="p${esc(i.key)}" data-part="${esc(i.key)}" value="${esc(F.part?.[i.key] || '')}" autocomplete="off"></label></div>` : ''}`; };
 /* Every invoice or purchase in the list, this person's first, then open ones, then ones Uploadify already shows paid. The box narrows it down. */
 function ticks() {
   const T = $('tl'); if (!T) return; if (!(F.t === 'use' || F.why === 'inv')) { T.innerHTML = ''; T.dataset.k = ''; return; }
   const n = F.who.trim(), k = canon(F.who).toLowerCase() + '|' + F.t, kd = kindOf(F);
   if (T.dataset.k !== k) {
     const keep = $('iq')?.value || ''; T.dataset.k = k;
-    T.innerHTML = (F.t === 'use' && n ? `<p style="margin:0 0 10px">You hold <b>${m(held(canon(F.who), F.id))}</b> for them.</p>` : '') + `<label for="iq">${F.t === 'use' ? 'Which invoice? Leave blank if there isn’t one yet.' : `Which ${kd}?`}<input id="iq" type="search" autocomplete="off" placeholder="Search number, name or amount" value="${esc(keep)}"></label><div id="iqr" class="ilist" tabindex="0" aria-label="Uploadify list"></div><p class="mut sm" id="iqn" style="margin:6px 0 0"></p>`;
+    T.innerHTML = (F.t === 'use' && n ? `<p style="margin:0 0 10px">You hold <b>${m(held(canon(F.who), F.id))}</b> for them.</p>` : '') + `<label for="iq">${F.t === 'use' ? 'Which invoice? Leave blank if there isn’t one yet.' : `Which ${kd}? Tick one or more.`}<input id="iq" type="search" autocomplete="off" placeholder="Search number, name or amount" value="${esc(keep)}"></label><div id="iqr" class="ilist" tabindex="0" aria-label="Uploadify list"></div><p class="mut sm" id="iqn" style="margin:6px 0 0"></p>`;
   }
   others();
 }
@@ -406,12 +417,12 @@ function others() {
   const g = [['Ticked', on], ['Same amount', l.filter(eq)], [`${w}’s`, l.filter(i => !eq(i) && mine(i) && !paidUp(i))], ['Open', l.filter(i => !eq(i) && !mine(i) && !paidUp(i))], ['Already paid in Uploadify', l.filter(i => !eq(i) && paidUp(i)).sort((a, b) => mine(b) - mine(a))]];
   /* fully matched here already: say which payment used it, so it doesn't look missing */
   const used = D.inv.filter(i => i.kind === kd && i.total > 0 && room(i, F.id) <= 0 && (s ? hit(i) || sv && i.total === sv : mine(i))).map(i => ({ i, e: D.entries.filter(e => e.id !== F.id && e.pays?.[i.key]) })).filter(x => x.e.length);
-  const key = g.map(x => x[1].map(i => i.key).join()).join('|') + '|' + F.id + '|' + used.map(x => x.i.key).join(); if (R.dataset.k === key) return; R.dataset.k = key;
+  const key = g.map(x => x[1].map(i => i.key).join()).join('|') + '|' + F.id + '|' + used.map(x => x.i.key).join() + '|' + (F.tick || []).join(); if (R.dataset.k === key) return; R.dataset.k = key;
   R.innerHTML = g.filter(x => x[1].length).map(x => `<p class="gh">${esc(x[0])} (${x[1].length})</p>${x[1].map(i => tickRow(i, 1)).join('')}`).join('') + (used.length ? `<p class="gh">Already matched in this book (${used.length})</p>${used.map(({ i, e }) => `<div class="tk" style="grid-template-columns:minmax(0,1fr) auto;padding:8px 0"><span><b>${esc(i.who)}</b> ${esc(label(i.key))}<br><span class="mut sm">${e.map(x => `Used by ${m(amt(x.amt))} from ${esc(x.who)}, ${dlab(x.date)}`).join('<br>')}</span></span><b class="num mut">${m(i.total)}</b></div>`).join('')}<p class="mut sm" style="margin:0 0 10px">Wrong one? Open that payment in the Day book and tick a different invoice.</p>` : '') || `<p class="mut" style="margin:10px 0">Nothing matches. If it’s new, upload a fresh Uploadify export on the For Uploadify page.</p>`;
   $('iqn').textContent = `${all.filter(i => !paidUp(i)).length} open and ${all.filter(paidUp).length} paid, from Uploadify ${stamp(all.reduce((a, i) => stamp(i.at) > a ? stamp(i.at) : a, '')).slice(0, 16)}.`;
 }
 function eff() {
-  ticks(); if (F.t === 'use' || F.why === 'inv') F.pays = alloc(F); else { delete F.pays; delete F.tick; }
+  ticks(); if (F.t === 'use' || F.why === 'inv') { F.pays = alloc(F); for (const e of document.querySelectorAll('[data-part]')) e.placeholder = F.pays[e.dataset.part] ? m(F.pays[e.dataset.part]) : 'Nothing left for it'; } else { delete F.pays; delete F.tick; delete F.part; }
   if (F.why === 'exp' && (!F.xt || F.xa)) { F.xt = typeFor(F.who); F.xa = 1; $('f-xt').value = F.xt; }
   if (F.t === 'swap') { const g = amt(F.gave), h = amt(F.got); $('dif').innerHTML = g && h && g !== h ? `<b class="sm">The ${m(g - h)} difference is</b>${chips('dif', DIF)}` : ''; }
   const rest = D.entries.filter(e => e.id !== F.id), was = sum(rest), now = sum([...rest, F]), out = [], kn = known();
@@ -427,7 +438,7 @@ function eff() {
 }
 /* Names are saved the way the book already spells them, and blanks and helper fields are dropped. */
 function tidy(f) {
-  const e = structuredClone(f); delete e.st; delete e.auto; delete e.xa; if (e.why !== 'exp' || !e.xt) delete e.xt; if (!zKind(e) || !e.z) delete e.z; if (e.rec === undefined) delete e.rec;
+  const e = structuredClone(f); delete e.st; delete e.auto; delete e.part; delete e.xa; if (e.why !== 'exp' || !e.xt) delete e.xt; if (!zKind(e) || !e.z) delete e.z; if (e.rec === undefined) delete e.rec;
   for (const k of ['who', 'c', 'from', 'to']) if (typeof e[k] === 'string' && !(e.t === 'swap' && k !== 'who') && e.t !== 'move') e[k] = e[k].trim() ? canon(e[k]) : '';
   if (e.lines) e.lines = e.lines.map(l => ({ k: l.k, a: acc(l.a) || canon(l.a), b: TWO.includes(l.k) ? acc(l.b) || canon(l.b) : '', c: l.k === 'paid' && l.c?.trim() ? canon(l.c) : '', amt: String(amt(l.amt)) }));
   if (e.c && (same(e.c, e.who) || !ONACC.includes(e.why))) e.c = '';
@@ -471,8 +482,9 @@ document.addEventListener('input', ev => {
   if (!F || !$('dlg').open) return;
   if (t.id === 'iq') { others(); return; }
   if (t.id === 'f-z') { F.z = t.checked ? 1 : 0; return; }
-  if (d.tick) { F.tick = (F.tick || []).filter(x => x !== d.tick); if (t.checked) F.tick.push(d.tick); if (!F.ln && (!amt(F.amt) || F.auto)) { F.auto = 1; let x = r2(F.tick.reduce((a, n) => a + room(D.inv.find(i => i.key === n), F.id), 0)); if (F.t === 'use') x = Math.min(x, held(canon(F.who), F.id)); F.amt = x ? x.toLocaleString('en-US') : ''; $('f-amt').value = F.amt; } }
-  else if (d.f) { F[d.f] = t.value; if (d.f === 'amt') F.auto = 0; if (d.f === 'xt') F.xa = 0; if (d.f === 'who') F.tick = []; } else if (d.l) F.lines[d.l][d.k] = t.value; else return;
+  if (d.tick || d.part) { if (d.part) (F.part ??= {})[d.part] = t.value; else { F.tick = (F.tick || []).filter(x => x !== d.tick); if (t.checked) F.tick.push(d.tick); else if (F.part) delete F.part[d.tick]; }
+    if (!F.ln && (!amt(F.amt) || F.auto)) { F.auto = 1; let x = r2(F.tick.reduce((a, n) => a + (amt(F.part?.[n]) || room(D.inv.find(i => i.key === n), F.id)), 0)); if (F.t === 'use') x = Math.min(x, held(canon(F.who), F.id)); F.amt = x ? x.toLocaleString('en-US') : ''; $('f-amt').value = F.amt; } }
+  else if (d.f) { F[d.f] = t.value; if (d.f === 'amt') F.auto = 0; if (d.f === 'xt') F.xa = 0; if (d.f === 'who' && !F.tick?.length) F.tick = []; } else if (d.l) F.lines[d.l][d.k] = t.value; else return;
   $('err').textContent = ''; if (d.k === 'k') { form(); $('k' + d.l).focus(); } else eff();
 });
 document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.id === 'pq' && pq.trim()) { const b = $('pl').querySelector('[data-who]'); if (b) b.click(); } });
@@ -490,9 +502,10 @@ document.addEventListener('click', ev => {
   if (d.nav) { if (view !== d.nav) { pq = ''; SET = null; if (d.nav === 'bank') IMP = IMP.filter(f => !f.done); UPS = []; } view = d.nav; who = null; draw(); }
   else if (d.who) { view = 'people'; who = d.who; draw(); scrollTo(0, 0); }
   else if (d.new) show(fresh(d.new, d.for ? { who, ...(d.new === 'out' ? { why: 'owe' } : {}) } : {}));
+  else if (d.pay) { const i = D.inv.find(x => x.key === d.pay), v = due(i.key); show(fresh(i.kind === 'purchase' ? 'out' : 'in', { who, why: 'inv', tick: [i.key], amt: v.toLocaleString('en-US'), auto: 1 })); }
   else if (d.loan) show(fresh('loan', { dir: d.loan, who: d.n }));
   else if (d.open) show(structuredClone(D.entries.find(e => e.id === d.open)));
-  else if (d.chip) { F[d.chip] = d.v; if (d.chip === 'way') { [F.from, F.to] = d.v === 'check' ? [AN()[0], cashName()] : [cashName(), AN()[0]]; const l = F.ln && lineBy(F.ln[0]); if (l) { F[l.amount > 0 ? 'to' : 'from'] = l.account; } } if (d.chip === 'why') F.tick = []; form(); document.querySelector(`#dlg [data-chip="${d.chip}"][data-v="${d.v}"]`)?.focus(); }
+  else if (d.chip) { F[d.chip] = d.v; if (d.chip === 'way') { [F.from, F.to] = d.v === 'check' ? [AN()[0], cashName()] : [cashName(), AN()[0]]; const l = F.ln && lineBy(F.ln[0]); if (l) { F[l.amount > 0 ? 'to' : 'from'] = l.account; } } if (d.chip === 'why') { F.tick = []; F.part = {}; } form(); document.querySelector(`#dlg [data-chip="${d.chip}"][data-v="${d.v}"]`)?.focus(); }
   else if (d.st) { F.st = +d.st; F.lines = START[d.st][1](); form(); [...document.querySelectorAll('.ln input')].find(x => !x.value)?.focus(); }
   else if (d.rm) { F.lines.splice(d.rm, 1); form(); }
   else if (d.mean) { for (const k of ['who', 'c', 'from', 'to']) if (typeof F[k] === 'string' && same(canon(F[k]), d.was)) F[k] = d.mean; for (const l of F.lines || []) for (const k of ['a', 'b', 'c']) if (l[k] && same(canon(l[k]), d.was)) l[k] = d.mean; form(); }
