@@ -91,6 +91,27 @@
     var n = parseFloat(s);
     return isFinite(n) ? Math.round(n * 100) / 100 : NaN;
   }
+  // an amount typed by hand: 5000, 5,000.50, $5,000 or 5k. Anything else is NaN, never a guess.
+  function amount(s) {
+    var m = String(s == null ? '' : s).replace(/[$,\s]/g, '').match(/^(-?(?:\d+\.?\d*|\.\d+))(k?)$/i);
+    return m ? Math.round(Number(m[1]) * (m[2] ? 1000 : 1) * 100) / 100 : NaN;
+  }
+  /* A row of a statement's checks table, which can hold several checks side by side:
+     "12/05/26 1234 -500.00  12/08/26 1235 -700.00" or "1234 ^ 12/05 $500.00  1235 ^ 12/08 $700.00".
+     Returns [{ no, date: [month, day, year or ''], amount }], or null when the line is anything else. */
+  function checkRow(line) {
+    var D = '(\\d{1,2})\\/(\\d{1,2})(?:\\/(\\d{2,4}))?', A = '-?\\$?(\\d{1,3}(?:,\\d{3})*\\.\\d{2})-?(?=\\s|$)', N = '(\\d{3,7})\\s*[\\^*]?';
+    return read(new RegExp('^\\s*' + D + '\\s+' + N + '\\s+' + A), [4, 1, 2, 3, 5]) || read(new RegExp('^\\s*' + N + '\\s+' + D + '\\s+' + A), [1, 2, 3, 4, 5]);
+    function read(re, at) {
+      var rest = String(line), out = [], m;
+      while (rest.trim()) {
+        if (!(m = rest.match(re))) return null;
+        out.push({ no: m[at[0]], date: [m[at[1]], m[at[2]], m[at[3]] || ''], amount: num(m[at[4]]) });
+        rest = rest.slice(m[0].length);
+      }
+      return out.length ? out : null;
+    }
+  }
   function isoDate(s) {
     s = String(s || '').trim();
     var m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
@@ -421,7 +442,7 @@
   var api = { CATEGORIES: CATEGORIES, TYPES: TYPES, LOAN_DIR: LOAN_DIR, UPLOADIFY_CATS: UPLOADIFY_CATS, ZOHO_ONLY_TYPES: ZOHO_ONLY_TYPES,
     goesTo: goesTo, needsUploadify: needsUploadify, needsZoho: needsZoho, zohoStatus: zohoStatus, withZoho: withZoho,
     parseCSV: parseCSV, readFile: readFile, counterparty: counterparty, keyOf: keyOf, knownName: knownName, isBank: isBank, classify: classify,
-    hashOf: hashOf, hashLines: hashLines, learn: learn, isoDate: isoDate, num: num, titleCase: titleCase };
+    hashOf: hashOf, hashLines: hashLines, learn: learn, isoDate: isoDate, num: num, amount: amount, checkRow: checkRow, titleCase: titleCase };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.JRReg = api;
 })(this);
 
