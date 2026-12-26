@@ -66,3 +66,4 @@ label{display:block;font-size:14px;font-weight:500}label>input,label>select{marg
 .mean{min-height:36px;padding:4px 10px;font-size:14px}
 #load{padding:60px 0;text-align:center}button:disabled{opacity:.55;cursor:default}
 #toast{z-index:5}h2.s{margin-top:28px}
+.ilist{max-height:340px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;padding:0 12px;margin-top:8px}.ilist .gh{position:sticky;top:0;background:var(--bg);margin:0;padding:8px 0 6px;font-size:14px;font-weight:600;color:var(--mut)}.ilist .tk{margin:0}
