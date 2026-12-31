@@ -73,7 +73,13 @@ td.r,th.r{text-align:right}
 var S={tab:'run',staff:[],lines:[],hours:[],loans:[],run:null,hp:null};
 var $=function(id){return document.getElementById(id)};
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
-function n(v){return Number(String(v==null?'':v).replace(/[$,\s]/g,''))||0}
+function num(v){var m=String(v==null?'':v).replace(/[$,\s]/g,'').match(/^(-?(?:\d+\.?\d*|\.\d+))(k?)$/i);return m?Number(m[1])*(m[2]?1000:1):NaN}   // 5000, $5,000 or 5k
+function n(v){return num(v)||0}
+function badNum(v){return String(v==null?'':v).trim()!==''&&isNaN(num(v))}
+var LN={regHrs:'Hours',otHrs:'Overtime',base:'Salary',bonus:'Bonus',reimb:'Reimbursement',deduct:'Advance / deduction',rokar:'From Rokar'};
+/* What gets saved for a run: plain numbers, so the server never sees "5k". */
+function lines(R){return R.lines.map(function(l){var o={};Object.keys(l).forEach(function(k){o[k]=LN[k]&&String(l[k]==null?'':l[k]).trim()!==''?String(n(l[k])):l[k]});return o})}
+function runProblem(R,pay){var w='';R.lines.forEach(function(l){if(w)return;Object.keys(LN).forEach(function(k){if(!w&&badNum(l[k]))w=l.name+': check “'+LN[k]+'”. Use a number like 5,000 or 5k.'});if(!w&&pay&&calc(l).pay<0)w=l.name+': the deduction is more than their pay.'});return w}
 function r2(v){return Math.round(v*100)/100}
 function money(v){return '$'+r2(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function call(fn){var a=[].slice.call(arguments,1);return JR.rpc('payroll',fn,a)}
@@ -146,7 +152,7 @@ function fld(i,k,lab,v,dis){return'<div><label>'+lab+'</label><input inputmode="
 
 document.addEventListener('input',function(e){
   var t=e.target;if(!S.run)return;
-  if(t.hasAttribute('data-r')){S.run[t.getAttribute('data-r')]=t.value;return}
+  if(t.hasAttribute('data-r')){S.run[t.getAttribute('data-r')]=t.value;S.hp=null;return}
   if(t.hasAttribute('data-k')){var i=+t.getAttribute('data-i'),l=S.run.lines[i],kk=t.getAttribute('data-k');
     if(kk==='chase'){var pp=calc(l).pay;l.rokar=String(r2(Math.max(0,pp-n(t.value))));var rb=document.querySelector('[data-i="'+i+'"][data-k="rokar"]');if(rb)rb.value=l.rokar}
     else{l[kk]=t.value;var cb=document.querySelector('[data-i="'+i+'"][data-k="chase"]');if(cb&&kk!=='note'){var pp2=calc(l).pay;cb.value=String(r2(pp2-Math.min(Math.max(n(l.rokar),0),pp2)))}}
@@ -156,7 +162,7 @@ document.addEventListener('input',function(e){
 document.addEventListener('click',function(e){
   var tb=e.target.closest('[data-tab]');if(tb){S.tab=tb.getAttribute('data-tab');render();return}
   var b=e.target.closest('[data-act]');if(!b)return;var a=b.getAttribute('data-act');
-  if(a==='new'){S.run=newRun();S.tab='run';render()}
+  if(a==='new'){S.hp=null;S.run=newRun();S.tab='run';render()}
   else if(a==='addline'){var s=S.staff.filter(function(x){return x.id===b.getAttribute('data-id')})[0];var sf=s.type==='salary'?salFor(s,S.run.start,S.run.end):{amt:'',note:''};S.run.lines.push({empId:s.id,name:s.name,type:s.type,rate:s.rate,otRate:s.otRate,regHrs:'',otHrs:'',base:s.type==='salary'?String(sf.amt):'',reimb:'',deduct:'',note:sf.note,rokar:n(s.rokar)?String(n(s.rokar)):'',bonus:pendBonus(s.id)||''});render()}
   else if(a==='dropline'){S.run.lines.splice(+b.getAttribute('data-i'),1);render()}
   else if(a==='save'||a==='final'){if(a==='final'&&!confirm('Finalise this pay run? It locks the amounts. Nothing goes in the Register until you tap Mark paid.'))return;saveRun(a==='final'?'final':'draft',b).catch(function(){})}
@@ -175,11 +181,12 @@ document.addEventListener('click',function(e){
     b.disabled=true;call('saveHoursMany',list).then(function(r){take(r);toast('Logged '+list.length+' days')}).catch(function(x){b.disabled=false;toast(x.message,true)})}
   else if(a==='hdel'){var hx=S.hours.filter(function(x){return x.id===b.getAttribute('data-id')})[0]||{};if(!confirm(/^Standard/.test(hx.note||'')&&n(hx.hours)?'Mark '+fmtD(hx.date)+' as a day off?':hx.note==='Off'?'Undo the day off? The standard hours come back.':'Delete this time entry?'))return;call('deleteHours',b.getAttribute('data-id')).then(function(r){take(r);toast('Deleted')}).catch(function(x){toast(x.message,true)})}
   else if(a==='staff'){staffForm(S.staff.filter(function(x){return x.id===b.getAttribute('data-id')})[0]||null)}
-  else if(a==='openrun'){var r=runs().filter(function(x){return x.runId===b.getAttribute('data-id')})[0];if(r){S.run=clone(r);S.tab='run';render()}}
+  else if(a==='openrun'){var r=runs().filter(function(x){return x.runId===b.getAttribute('data-id')})[0];if(r){S.hp=null;S.run=clone(r);S.tab='run';render()}}
 });
 function saveRun(status,b,reopen){
-  var R=S.run;b.disabled=true;
-  return call('saveRun',{runId:R.runId,start:R.start,end:R.end,payDate:R.payDate,status:status,reopen:!!reopen,lines:R.lines}).then(function(r){
+  var R=S.run,w=reopen?'':runProblem(R,status!=='draft');if(w){toast(w,true);return Promise.reject(new Error(w))}
+  b.disabled=true;S.hp=null;
+  return call('saveRun',{runId:R.runId,start:R.start,end:R.end,payDate:R.payDate,status:status,reopen:!!reopen,lines:lines(R)}).then(function(r){
       take(r);S.run=clone(runs().filter(function(x){return x.runId===r.runId})[0]||R);render();
       toast(status==='final'?'Finalised':status==='paid'?'Marked paid':reopen?'Reopened':'Saved');return r})
     .catch(function(x){b.disabled=false;toast(x.message,true);throw x});
@@ -188,6 +195,7 @@ function regBal(){return JR.rpc('reg','boot',['']).then(function(r){return r.bal
 /* Mark paid: shows Chase / Rokar balances, then records every payment in the Register (Chase part on Chase …7081 — matched
    when the bank file is imported — and Rokar part on Rokar), logs loan repayments taken off pay and marks bonuses as paid. */
 function markPaid(b){
+  var w=runProblem(S.run,true);if(w){toast(w+' Tap Reopen to fix it.',true);return}
   var R=S.run,ch=0,rk=0;R.lines.forEach(function(l){var p=calc(l).pay,x=Math.min(Math.max(n(l.rokar),0),p);rk+=x;ch+=p-x});ch=r2(ch);rk=r2(rk);
   b.disabled=true;b.textContent='Checking balances…';
   regBal().then(function(bal){
@@ -220,7 +228,7 @@ function logToRegister(R){
     if(!es.length)return;
     return JR.rpc('reg','addOnce',[es]).then(function(r){l.regIds=(r||[]).map(function(x){return x.id}).join(',')||'logged';k+=es.length;
       // save straight away so a retry never posts this person twice
-      return call('saveRun',{runId:R.runId,start:R.start,end:R.end,payDate:R.payDate,status:R.status==='paid'?'paid':'final',reopen:true,lines:R.lines})});
+      return call('saveRun',{runId:R.runId,start:R.start,end:R.end,payDate:R.payDate,status:R.status==='paid'?'paid':'final',reopen:true,lines:lines(R)})});
   })},Promise.resolve()).then(function(){return k});
 }
 
@@ -234,7 +242,7 @@ function fillHours(R,onlyEmpty){var k=0;R.lines.forEach(function(l){if(l.type!==
   S.hours.forEach(function(h){if(h.empId===l.empId&&h.date>=R.start&&h.date<=R.end){have[h.date]=1;tot+=n(h.hours);logd++}});
   if(st)schedDays(st,R.start,R.end).forEach(function(d){if(!have[d]){tot+=stdDay(st);std++}});
   if(!logd&&!std)return;l.regHrs=String(r2(tot));l.otHrs='';l.note=std?(logd?logd+' days logged + '+std+' standard days to come':'Standard hours: '+std+' days × '+stdDay(st)+' h'):'';k++});return k}
-function hperiod(){if(S.hp)return S.hp;var R=S.run;if(R&&R.status!=='final')return S.hp={start:R.start,end:R.end};var last=runs()[0];return S.hp=periodOf(last?addDays(last.end,1):S.today)}
+function hperiod(){if(S.hp)return S.hp;var R=S.run;if(R&&R.status==='draft')return S.hp={start:R.start,end:R.end};var last=runs()[0];return S.hp=periodOf(last?addDays(last.end,1):S.today)}
 function hm(t){var m=/^(\d{1,2}):(\d{2})$/.exec(t||'');return m?(+m[1])*60+(+m[2]):null}
 function vHours(){
   var hs=S.staff.filter(function(s){return s.type==='hourly'&&s.active!=='no'});
@@ -288,7 +296,7 @@ function loanForm(){
   function sw(){var k=q('#lk').value;q('#lacc').hidden=k==='bonus';q('#lhint').textContent=k==='loan'?'Recorded in the Register now (money out of Chase or Rokar).':k==='repay'?'Recorded in the Register now (money into Chase or Rokar).':'Paid with their next pay run; recorded in the Register when you tap Mark paid.'}
   q('#lk').onchange=sw;sw();q('#lx').onclick=function(){d.remove()};
   q('#lv').onclick=function(){var b=this,k=q('#lk').value,amt=n(q('#la').value),st=S.staff.filter(function(s){return s.id===q('#lw').value})[0];
-    if(!(amt>0)){toast('Enter an amount.',true);return}
+    if(!(amt>0)){toast('Enter an amount, like 5,000 or 5k.',true);return}
     var o={kind:k,empId:st.id,date:q('#ld').value,amount:amt,account:k==='bonus'?'':q('#lc').value,note:q('#ln').value};
     b.disabled=true;
     var reg=k==='bonus'?Promise.resolve(''):JR.rpc('reg','addOnce',[[{date:o.date,account:o.account,dir:k==='loan'?'out':'in',amount:amt,category:'Loans',type:k==='loan'?'Lent money':'Repayment received',party:st.name,notes:(k==='loan'?'Staff loan':'Staff loan repaid')+(o.note?' — '+o.note:''),uploadify:'',source:'manual'}]]).then(function(r){return(r&&r[0]&&r[0].id)||'logged'});
@@ -321,7 +329,10 @@ function staffForm(s){
   function sd(){var x={from:q('#sfrom').value,to:q('#sto').value,brk:q('#sbrk').value};var h=stdDay(x);q('#sday').textContent=h?'= '+h+' hours a day':''}
   ['#sfrom','#sto','#sbrk'].forEach(function(k){q(k).oninput=sd});sd();
   q('#sx').onclick=function(){d.remove()};
-  q('#sv').onclick=function(){var b=this;b.disabled=true;
+  q('#sv').onclick=function(){var b=this,rv=q('#st').value==='hourly'?q('#srh').value:q('#srs').value,kv=q('#srk').value;
+    if(!(n(rv)>0)){toast('Enter the pay, like 5,000 or 5k.',true);return}
+    if(!/all/i.test(kv)&&badNum(kv)){toast('Check “Paid from Rokar”. Use a number like 500, or all.',true);return}
+    b.disabled=true;
     call('saveStaff',{id:s.id||'',name:q('#sn').value,type:q('#st').value,rate:n(q('#st').value==='hourly'?q('#srh').value:n(q('#srs').value)*12),otRate:1.5,days:[].map.call(d.querySelectorAll('[data-day]:checked'),function(x){return x.getAttribute('data-day')}).join(','),from:q('#sfrom').value,to:q('#sto').value,brk:n(q('#sbrk').value),rokar:/all/i.test(q('#srk').value)?99999:n(q('#srk').value),start:q('#ss').value,active:q('#sa').value,note:q('#snote').value})
       .then(function(r){d.remove();take(r);toast('Saved')}).catch(function(x){b.disabled=false;toast(x.message,true)})};
 }

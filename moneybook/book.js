@@ -59,14 +59,16 @@ const canon = n => { const t = String(n ?? '').trim(); let c = ALIAS[t.toLowerCa
 const known = () => { const l = {}; for (const n of [...PEOPLE, ...D.people.map(p => canon(p.name)), ...D.entries.filter(e => e.bt).map(e => canon(e.bt)), ...D.inv.map(i => i.who).filter(n => n !== 'No name')]) l[n.toLowerCase()] ??= n; return Object.values(l).sort((a, b) => a.localeCompare(b)); };
 
 /* ---------- what an entry does ---------- */
+/* Invoices an entry pays that Uploadify no longer has (deleted, or deleted and made again under a new number): that money goes back on the person's account until it's put on another one. */
+const gone = f => D.got ? Object.keys(f.pays || {}).filter(k => !D.inv.some(i => i.key === k)) : [];
 const leg = (n, v, b) => { const a = acc(n); return a ? { a, v } : { p: canon(n), v, b: b || 'bal' }; };
 const total = o => r2(Object.values(o || {}).reduce((a, b) => a + b, 0));
 function legs(f) {
-  const v = amt(f.amt), W = canon(f.who), paid = total(f.pays), on = f.c?.trim() ? canon(f.c) : W, P = (p, x, b) => ({ p, v: r2(x), b: b || 'bal' });
+  const v = amt(f.amt), W = canon(f.who), lost = gone(f), all = total(f.pays), paid = r2(all - lost.reduce((a, k) => a + f.pays[k], 0)), on = f.c?.trim() ? canon(f.c) : W, P = (p, x, b) => ({ p, v: r2(x), b: b || 'bal' }), back = s => lost.map(k => ({ ...P(canon(invWho(f, k)), s * f.pays[k]), lost: k }));
   if (f.t === 'open') return [P(W, f.kind === 'owes' || f.kind === 'lg' ? v : -v, f.kind === 'lg' || f.kind === 'lt' ? f.kind : 'bal')];
-  if (f.t === 'use') return [P(W, paid || v)];
-  if (f.t === 'in') return [{ a: f.acct, v }, ...(f.why === 'inv' ? (v > paid ? [P(W, paid - v)] : []) : f.why === 'owed' || f.why === 'hold' ? [P(on, -v)] : [])];
-  if (f.t === 'out') return [{ a: f.acct, v: -v }, ...(f.why === 'inv' ? (v > paid ? [P(W, v - paid)] : []) : f.why === 'owe' || f.why === 'for' ? [P(on, v)] : [])];
+  if (f.t === 'use') return [P(W, lost.length ? paid : paid || v)];
+  if (f.t === 'in') return [{ a: f.acct, v }, ...(f.why === 'inv' ? [...(v > all ? [P(W, all - v)] : []), ...back(-1)] : f.why === 'owed' || f.why === 'hold' ? [P(on, -v)] : [])];
+  if (f.t === 'out') return [{ a: f.acct, v: -v }, ...(f.why === 'inv' ? [...(v > all ? [P(W, v - all)] : []), ...back(1)] : f.why === 'owe' || f.why === 'for' ? [P(on, v)] : [])];
   if (f.t === 'shift') { const d = f.side === 'owes' ? v : -v; return [P(canon(f.from), -d), P(canon(f.to), d)]; }
   if (f.t === 'move') return [{ a: f.from, v: -v }, { a: f.to, v }];
   if (f.t === 'swap') { const g = amt(f.gave), h = amt(f.got); return [...(g ? [{ a: f.from, v: -g }, P(W, g)] : []), ...(h ? [{ a: f.to, v: h }, P(W, -h)] : []), ...(g && h && g !== h && f.dif === 'fee' ? [{ ...P(W, h - g), fee: 1 }] : [])]; }
@@ -103,7 +105,7 @@ const inList = (e, no, v) => { const i = D.inv.find(x => x.key === no), d = D.do
  * or the amount paid in Uploadify went up after the first payment was saved here (pd keeps what it showed at that time). */
 const shown = i => { const l = D.entries.filter(e => e.pays?.[i.key]), all = r2(l.reduce((a, e) => a + e.pays[i.key], 0)); if (!l.length) return { all: 0, in: 0 };
   const up = r2(i.total - i.due - Math.min(...l.map(e => Number(e.pd?.[i.key]?.p) || 0))), ticked = l.filter(e => inList(e, i.key, e.pays[i.key])).reduce((a, e) => a + e.pays[i.key], 0); return { all, in: Math.min(all, Math.max(0, up, ticked)) }; };
-const due = (no, not) => { const i = D.inv.find(x => x.key === no); if (!i || D.done['paid:' + no]) return 0; const s = shown(i), me = not && D.entries.find(e => e.id === not)?.pays?.[no] || 0; return Math.max(0, r2(i.due - (s.all - s.in) + me)); };
+const due = (no, not) => { const i = D.inv.find(x => x.key === no), me = not && D.entries.find(e => e.id === not)?.pays?.[no] || 0; if (!i) return 0; if (D.done['paid:' + no]) return me; const s = shown(i); return Math.max(0, r2(i.due - (s.all - s.in) + me)); };
 /* What a payment can go against: what's still due, or, when Uploadify already shows the invoice paid, the part no entry here accounts for yet. */
 const paidUp = i => i.due <= 0;
 const room = (i, not) => { if (!paidUp(i)) return due(i.key, not); const me = not && D.entries.find(e => e.id === not)?.pays?.[i.key] || 0; return Math.max(0, r2(i.total - shown(i).all + me)); };
@@ -137,7 +139,7 @@ const jobs = () => D.entries.flatMap(e => toBill(e)
   ? [{ k: newKey(e), e, n: 1, x: `Invoice ${e.bt} ${m(amt(e.amt))}${e.note ? ', ' + e.note : ''}`, y: `${e.xt || 'Expense'} · paid ${e.who} from ${e.acct}` }]
   : noInv(e)
   ? [{ k: newKey(e), e, n: 1, x: `Make an invoice for ${e.who}, ${m(amt(e.amt))}${e.note ? ' (' + e.note + ')' : ''}`, y: e.t === 'use' ? `Mark ${m(e.h || amt(e.amt))} of it paid from money held` : `Already paid, received in ${e.acct}` }]
-  : Object.entries(e.pays || {}).map(([n, v]) => ({ k: jobKey(e, n, v), e, x: `Record ${m(v)} on ${label(n)}, ${invWho(e, n)}`, ok: (i => { const s = i && shown(i); return !!(s && s.all && s.in >= s.all); })(D.inv.find(i => i.key === n)), y: '' + (same(invWho(e, n), e.who) ? '' : `Paid by ${e.who} · `) + (e.t === 'use' ? 'Paid from money held, no new cash' : e.t === 'out' ? `Paid from ${e.acct}` : `Received in ${e.acct}`) }))).sort((a, b) => b.e.date.localeCompare(a.e.date));
+  : Object.entries(e.pays || {}).map(([n, v]) => gone(e).includes(n) ? { k: jobKey(e, n, v) + ':gone', e, gone: 1, x: `${label(n)} is no longer in Uploadify. Pick the invoice this ${m(v)} is for`, y: `${e.who} · back on their account until you do` } : ({ k: jobKey(e, n, v), e, x: `Record ${m(v)} on ${label(n)}, ${invWho(e, n)}`, ok: (i => { const s = i && shown(i); return !!(s && s.all && s.in >= s.all); })(D.inv.find(i => i.key === n)), y: '' + (same(invWho(e, n), e.who) ? '' : `Paid by ${e.who} · `) + (e.t === 'use' ? 'Paid from money held, no new cash' : e.t === 'out' ? `Paid from ${e.acct}` : `Received in ${e.acct}`) }))).sort((a, b) => b.e.date.localeCompare(a.e.date));
 
 /* ---------- for Zoho ---------- */
 const zKind = e => e.t === 'out' && e.why === 'exp' ? 'expense' : e.z && (e.t === 'in' && e.why === 'sale' || e.t === 'out' && e.why === 'buy') ? 'broker' : '';
@@ -249,11 +251,11 @@ function draw() {
 function person(P) {
   const p = find(P, who) || { bal: 0, lg: 0, lt: 0 }, o = stand(who, p), v = o.all, ps = parts(o); let run = 0;
   const es = sorted().reverse().map(e => {
-    const ls = legs(e).filter(l => l.p && same(l.p, who)), pk = Object.keys(e.pays || {}).filter(k => same(invWho(e, k), who) || same(e.who, who)), covers = pk.length;
+    const ls = legs(e).filter(l => l.p && same(l.p, who)), pk = Object.keys(e.pays || {}).filter(k => !gone(e).includes(k) && (same(invWho(e, k), who) || same(e.who, who))), covers = pk.length;
     const line = (t, x, r) => `<button class="r" data-open="${e.id}"><span><b>${esc(t)}</b><small>${dlab(e.date)}${e.note ? ' · ' + esc(e.note) : ''}</small></span><span class="num">${x}<small>${r}</small></span></button>`;
     return (covers && e.t !== 'use' ? line(`${e.t === 'in' ? 'Paid' : 'I paid'} ${pk.map(k => label(k) + (same(invWho(e, k), who) ? '' : ` for ${invWho(e, k)}`)).join(', ')}${same(e.who, who) ? '' : ` (${e.t === 'in' ? 'from' : 'to'} ${e.who})`}`, m(pk.reduce((a, k) => a + e.pays[k], 0)), 'on Uploadify') : '') + ls.map(l => {
       run = r2(run + l.v);
-      const t = l.fee ? 'Swap: fee' : e.t === 'use' ? (nos(e) ? `Money held, used for ${nos(e)}` : 'Sale, paid from money held') : e.why === 'inv' ? 'Extra, over the invoice' : e.t === 'deal' ? e.name || 'Deal' : e.t === 'shift' ? (same(e.from, who) ? `Moved to ${e.to}` : `Moved from ${e.from}`) : e.t === 'swap' ? (l.v > 0 ? 'Swap: I gave' : 'Swap: I got') : e.t === 'open' ? 'Opening balance' : reason(e.c && same(e.c, who) ? { ...e, c: '' } : e);
+      const t = l.fee ? 'Swap: fee' : e.t === 'use' ? (nos(e) ? `Money held, used for ${nos(e)}` : 'Sale, paid from money held') : l.lost ? `For ${label(l.lost)}, no longer in Uploadify` : e.why === 'inv' ? 'Extra, over the invoice' : e.t === 'deal' ? e.name || 'Deal' : e.t === 'shift' ? (same(e.from, who) ? `Moved to ${e.to}` : `Moved from ${e.from}`) : e.t === 'swap' ? (l.v > 0 ? 'Swap: I gave' : 'Swap: I got') : e.t === 'open' ? 'Opening balance' : reason(e.c && same(e.c, who) ? { ...e, c: '' } : e);
       return line(t + (e.c && same(e.c, who) && !same(e.who, who) ? ` (${e.t === 'in' ? 'from' : 'to'} ${e.who})` : ''), `<span class="${col(l.v)}">${l.v > 0 ? '+' : '−'}${m(l.v)}</span>`, run ? m(run) + ' ' + says(run) : 'settled');
     }).reverse().join('');
   }).filter(Boolean).reverse().join('');
@@ -307,7 +309,7 @@ const upBox = () => `<div class="box"><label for="xfiles">Update invoices and pu
 const UPNEW = 'https://app.uploadify.ai/customers/invoice/create';
 function uplPage() {
   const J = jobs(), li = (j, d) => `<div class="r"><button class="link" style="text-align:left;color:inherit" data-open="${j.e.id}"><b>${esc(j.x)}</b><small>${esc(j.y)} · ${dlab(j.e.date)}</small></button><button data-done="${esc(j.k)}">${d ? 'Put back' : 'Done'}</button>${j.n ? `<div class="ch" style="grid-column:1/-1;margin:0">${d ? '' : `<a class="btn" href="${UPNEW}" target="_blank" rel="noopener">Make it in Uploadify</a>`}${maybe(j.e).map(i => `<button data-isinv="${esc(i.key)}" data-e="${j.e.id}">${toBill(j.e) ? 'It’s on' : 'Already invoiced as'} ${esc(label(i.key))}, ${toBill(j.e) ? m(i.total) : esc(i.who)}</button>`).join('')}</div>` : ''}</div>`, a = J.filter(j => !D.done[j.k] && !j.ok), ok = J.filter(j => !D.done[j.k] && j.ok), b = J.filter(j => D.done[j.k]);
-  return `${upBox()}<div class="head"><h2>To enter in Uploadify</h2>${a.length ? '<button id="cpy">Copy list for Shivansh</button>' : ''}</div><p class="mut" style="margin:0 0 10px">Tap a line to see the entry it came from. Press Done once you’ve seen it in Uploadify.</p>${a.map(j => li(j)).join('') || '<p>Nothing to enter. Payments you tie to an invoice, sales with no invoice yet, and expenses you still have to invoice someone for show up here.</p>'}${ok.length ? `<h2 class="s">Already in Uploadify</h2><p class="mut sm" style="margin:4px 0 8px">Uploadify shows these paid, so there’s nothing to enter.</p>${ok.map(j => li(j)).join('')}` : ''}${b.length ? `<h2 class="s">Done</h2>${b.slice(0, 50).map(j => li(j, 1)).join('')}` : ''}`;
+  return `${upBox()}<div class="head"><h2>To enter in Uploadify</h2>${a.some(j => !j.gone) ? '<button id="cpy">Copy list for Shivansh</button>' : ''}</div><p class="mut" style="margin:0 0 10px">Tap a line to see the entry it came from. Press Done once you’ve seen it in Uploadify.</p>${a.map(j => li(j)).join('') || '<p>Nothing to enter. Payments you tie to an invoice, sales with no invoice yet, and expenses you still have to invoice someone for show up here.</p>'}${ok.length ? `<h2 class="s">Already in Uploadify</h2><p class="mut sm" style="margin:4px 0 8px">Uploadify shows these paid, so there’s nothing to enter.</p>${ok.map(j => li(j)).join('')}` : ''}${b.length ? `<h2 class="s">Done</h2>${b.slice(0, 50).map(j => li(j, 1)).join('')}` : ''}`;
 }
 function zohoPage(z) {
   const li = (e, b) => `<div class="r"><button class="link" style="text-align:left;color:inherit" data-open="${e.id}"><b>${esc(e.who)}</b> <span class="num">${m(amt(e.amt))}</span><small>${esc(zKind(e) === 'broker' ? 'Broker deal' : e.xt || 'No type yet')} · ${esc(e.acct)} · ${dlab(e.date)}${e.note ? ' · ' + esc(e.note) : ''}</small></button>${b ? `<button data-done="${esc(zKey(e))}">${b}</button>` : ''}</div>`;
@@ -332,7 +334,7 @@ function setupPage() {
 
 /* ---------- statements ---------- */
 function impBox() {
-  return IMP.map((f, i) => `<div class="box"><p><b>${esc(f.fileName)}</b> <span class="mut sm">${esc(f.label || '')}</span></p>${f.done ? `<p>${esc(f.done)}</p>` : f.problems?.length ? `<p class="minus">${esc(f.problems[0])}</p>` : `<label for="ia${i}" style="max-width:300px;margin-bottom:10px">Which account?<select id="ia${i}" data-ia="${i}"><option value="">Pick one</option>${accts().filter(a => a.k !== 'CASH').map(a => `<option ${f.account === a.n ? 'selected' : ''}>${esc(a.n)}</option>`).join('')}</select></label>${f.account ? `<p><b>${f.fresh.length} new</b>, ${f.dupes} already here${f.old ? `, ${f.old} from before the book starts` : ''}${f.other ? `, ${f.other} for another account` : ''}.</p><button class="go" data-imp="${i}" ${busy ? 'disabled' : ''}>${f.fresh.length ? `Add ${f.fresh.length} ${f.fresh.length === 1 ? 'line' : 'lines'}` : 'Update the bank balance'}</button>` : ''}`}</div>`).join('');
+  return IMP.map((f, i) => `<div class="box"><p><b>${esc(f.fileName)}</b> <span class="mut sm">${esc(f.label || '')}</span></p>${f.done ? `<p>${esc(f.done)}</p>` : f.problems?.length ? `<p class="minus">${esc(f.problems[0])}</p>` : `<label for="ia${i}" style="max-width:300px;margin-bottom:10px">Which account?<select id="ia${i}" data-ia="${i}"><option value="">Pick one</option>${accts().filter(a => a.k !== 'CASH').map(a => `<option ${f.account === a.n ? 'selected' : ''}>${esc(a.n)}</option>`).join('')}</select></label>${f.account ? `<p><b>${f.fresh.length} new</b>, ${f.dupes} already here${f.old ? `, ${f.old} from before the book starts` : ''}${f.other ? `, ${f.other} for another account` : ''}.</p>${f.edge ? `<p class="minus">${f.edge} of the new ${f.edge === 1 ? 'lines has' : 'lines have'} the same amount as a line just before or after this file’s dates. If it’s the same payment, press Skip on it.</p>` : ''}<button class="go" data-imp="${i}" ${busy ? 'disabled' : ''}>${f.fresh.length ? `Add ${f.fresh.length} ${f.fresh.length === 1 ? 'line' : 'lines'}` : 'Update the bank balance'}</button>` : ''}`}</div>`).join('');
 }
 const last4 = a => (a?.k || '').replace(/\D/g, '').slice(-4);
 function guessAcct(f) {
@@ -347,12 +349,12 @@ function prep(f) {
   ls = C.hashLines(a.k, ls.map(l => ({ ...l }))); f.old = ls.filter(l => l.date < D.setup.start).length; ls = ls.filter(l => l.date >= D.setup.start);
   const here = new Set(ls.map(l => l.hash)), had = D.lines.filter(l => l.account === f.account), codes = new Set(had.map(l => l.hash));
   /* A PDF words the same line differently from the CSV, so between the two kinds match on amount and date instead. */
-  const near = had.filter(l => !here.has(l.hash)).map(l => ({ l, pdf: /\.pdf$/i.test(l.file), used: false }));
-  f.fresh = []; f.dupes = 0;
-  for (const l of ls) {
-    if (codes.has(l.hash)) { f.dupes++; continue; }
-    const x = near.filter(n => !n.used && n.l.amount === l.amount && (f.pdf ? !n.pdf : n.pdf) && gap(n.l.date, l.date) <= 3).sort((p, s) => gap(p.l.date, l.date) - gap(s.l.date, l.date))[0];
-    if (x) { x.used = true; f.dupes++; continue; }
+  const near = had.filter(l => !here.has(l.hash) && /\.pdf$/i.test(l.file) !== !!f.pdf).map(l => ({ date: l.date, amt: l.amount, pdf: !f.pdf, bank: true, text: l.description })), days = (f.period || []).concat(f.all.map(l => l.date).filter(Boolean)).sort();
+  const pairs = C.pairNear(ls.map(l => codes.has(l.hash) ? null : l), near, !!f.pdf, days[0], days.at(-1));
+  f.fresh = []; f.dupes = 0; f.edge = 0;
+  for (const [i, l] of ls.entries()) {
+    if (codes.has(l.hash) || pairs[i] && !pairs[i].edge) { f.dupes++; continue; }
+    if (pairs[i]) f.edge++;
     f.fresh.push(l);
   }
 }
@@ -372,7 +374,9 @@ const sel = (k, l) => `<label for="f-${k}">${l}<select id="f-${k}" data-f="${k}"
 const chips = (k, os) => `<div class="ch">${os.map(([v, l]) => `<button type="button" data-chip="${k}" data-v="${v}" class="${F[k] === v ? 'on' : ''}" aria-pressed="${F[k] === v}">${l}</button>`).join('')}</div>`;
 const FW = [['me', 'My business'], ['them', 'Someone else, I invoice them']];
 const isNew = () => !F.rev;
-function show(f) { F = f; if (f.pays && !f.part) { const a = alloc(f); if (Object.keys({ ...a, ...f.pays }).some(k => a[k] !== f.pays[k])) f.part = Object.fromEntries(Object.entries(f.pays).map(([k, v]) => [k, String(v)])); } form(); F0 = JSON.stringify(F); }
+function show(f) {
+  F = f; F.lost = gone(f); if (F.lost.length) { F.tick = (F.tick || []).filter(k => !F.lost.includes(k)); F.pays = Object.fromEntries(Object.entries(F.pays).filter(([k]) => !F.lost.includes(k))); } else delete F.lost;
+  if (f.pays && !f.part) { const a = alloc(f); if (Object.keys({ ...a, ...f.pays }).some(k => a[k] !== f.pays[k])) f.part = Object.fromEntries(Object.entries(f.pays).map(([k, v]) => [k, String(v)])); } form(); F0 = JSON.stringify(F); }
 function form() {
   if (F.t === 'out') F.fw ??= F.bt ? 'them' : 'me';
   const t = F.t, A = inp('amt', 'Amount', 'placeholder="5,000 or 5k"'), W = l => inp('who', l, 'list="ppl"'), DT = inp('date', 'Date', 'type="date"'); let b;
@@ -388,7 +392,7 @@ function form() {
   if (t === 'swap') b = `${chips('way', SWAP)}<div class="g">${W('With who?')}${DT}${inp('gave', 'I gave', 'placeholder="Blank if not yet"')}${sel('from', 'From')}${inp('got', 'I got', 'placeholder="Blank if not yet"')}${sel('to', 'Into')}</div><div id="dif"></div>`;
   if (t === 'deal') b = `${isNew() && !F.ln ? `<b class="sm">Start with what happened</b><div class="ch">${START.map(([x], i) => `<button type="button" data-st="${i}" class="${F.st === i ? 'on' : ''}" aria-pressed="${F.st === i}">${x}</button>`).join('')}</div>` : ''}<div class="g">${inp('name', 'Name this deal', 'placeholder="So you can find it later"')}${DT}</div><p class="sm" style="margin:0 0 8px">One line for each thing that happened. When it’s you paying or getting paid, use your account, like ${esc(AN()[0])} or Rokar.</p>${F.lines.map((l, i) => `<div class="ln"><label for="a${i}">Who<input id="a${i}" data-l="${i}" data-k="a" list="any" value="${esc(l.a)}" autocomplete="off"></label><label for="k${i}">Did what<select id="k${i}" data-l="${i}" data-k="k">${KIND.map(([v, x]) => `<option value="${v}" ${l.k === v ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label for="m${i}">Amount<input id="m${i}" data-l="${i}" data-k="amt" value="${esc(l.amt)}" autocomplete="off" placeholder="65,000 or 65k"></label>${TWO.includes(l.k) ? `<label for="b${i}">${l.k === 'paid' ? 'To' : 'Whose debt'}<input id="b${i}" data-l="${i}" data-k="b" list="any" value="${esc(l.b)}" autocomplete="off"></label>` : '<span></span>'}${l.k === 'paid' ? `<label for="c${i}" style="grid-column:1/-1">On whose account? (only if it’s a third person)<input id="c${i}" data-l="${i}" data-k="c" list="ppl" value="${esc(l.c)}" autocomplete="off"></label>` : ''}${F.lines.length > 1 ? `<button type="button" class="x" data-rm="${i}">Remove line</button>` : ''}</div>`).join('')}<button type="button" id="addl">Add a line</button>`;
   const ln = (F.ln || []).map(lineBy).filter(Boolean);
-  $('dlg').innerHTML = `<form id="fm"><div class="head"><h2>${isNew() ? '' : 'Edit: '}${NAMES[t]}</h2><button type="button" id="cls">Close</button></div>${ln.map(l => `<div class="bank"><b>Bank line: ${sg(l.amount)}</b> ${esc(l.account)}, ${dlab(l.date)}<br><span class="mut sm">${esc(l.description.slice(0, 120))}</span></div>`).join('')}${b}<div style="margin-top:12px">${inp('note', t === 'use' ? 'What was sold (optional)' : 'Note (optional)')}</div><div class="eff" id="eff"></div><p class="err" id="err" role="alert"></p><div class="foot"><button class="go" id="save">Save</button>${!isNew() && ONACC.includes(F.why) ? `<button type="button" id="mv">Move this ${t === 'in' ? 'receipt' : 'payment'} to another person</button>` : ''}${!isNew() && ln.length ? '<button type="button" id="unl">Unlink from the bank</button>' : ''}${isNew() ? '' : '<button type="button" id="del" class="minus">Delete</button>'}</div></form>`;
+  $('dlg').innerHTML = `<form id="fm"><div class="head"><h2>${isNew() ? '' : 'Edit: '}${NAMES[t]}</h2><button type="button" id="cls">Close</button></div>${ln.map(l => `<div class="bank"><b>Bank line: ${sg(l.amount)}</b> ${esc(l.account)}, ${dlab(l.date)}<br><span class="mut sm">${esc(l.description.slice(0, 120))}</span></div>`).join('')}${F.lost ? `<div class="box"><p><b>${esc(F.lost.map(label).join(', '))} ${F.lost.length > 1 ? 'are' : 'is'} no longer in Uploadify.</b></p><p class="sm">Tick the invoice this money is for now. If there isn’t one yet, pick “${F.t === 'out' ? 'Paying what I owe them' : 'On their account'}”.</p></div>` : ''}${b}<div style="margin-top:12px">${inp('note', t === 'use' ? 'What was sold (optional)' : 'Note (optional)')}</div><div class="eff" id="eff"></div><p class="err" id="err" role="alert"></p><div class="foot"><button class="go" id="save">Save</button>${!isNew() && ONACC.includes(F.why) ? `<button type="button" id="mv">Move this ${t === 'in' ? 'receipt' : 'payment'} to another person</button>` : ''}${!isNew() && ln.length ? '<button type="button" id="unl">Unlink from the bank</button>' : ''}${isNew() ? '' : '<button type="button" id="del" class="minus">Delete</button>'}</div></form>`;
   eff(); if (!$('dlg').open) $('dlg').showModal();
 }
 function bad() {
@@ -494,7 +498,7 @@ function eff() {
 }
 /* Names are saved the way the book already spells them, and blanks and helper fields are dropped. */
 function tidy(f) {
-  const e = structuredClone(f); delete e.st; delete e.auto; delete e.part; delete e.xa; if (e.why !== 'exp' || !e.xt) delete e.xt; if (e.t !== 'out' || e.why !== 'exp' || e.fw === 'me' || !e.bt?.trim()) { delete e.bt; delete e.bi; } else { e.bt = canon(e.bt); if (!e.bi) delete e.bi; } delete e.fw; if (!zKind(e) || !e.z) delete e.z; if (e.why !== 'sale' || !e.ni) delete e.ni; if (e.rec === undefined) delete e.rec;
+  const e = structuredClone(f); delete e.st; delete e.lost; delete e.auto; delete e.part; delete e.xa; if (e.why !== 'exp' || !e.xt) delete e.xt; if (e.t !== 'out' || e.why !== 'exp' || e.fw === 'me' || !e.bt?.trim()) { delete e.bt; delete e.bi; } else { e.bt = canon(e.bt); if (!e.bi) delete e.bi; } delete e.fw; if (!zKind(e) || !e.z) delete e.z; if (e.why !== 'sale' || !e.ni) delete e.ni; if (e.rec === undefined) delete e.rec;
   for (const k of ['who', 'c', 'from', 'to']) if (typeof e[k] === 'string' && !(e.t === 'swap' && k !== 'who') && e.t !== 'move') e[k] = e[k].trim() ? canon(e[k]) : '';
   if (e.lines) e.lines = e.lines.map(l => ({ k: l.k, a: acc(l.a) || canon(l.a), b: TWO.includes(l.k) ? acc(l.b) || canon(l.b) : '', c: l.k === 'paid' && l.c?.trim() ? canon(l.c) : '', amt: String(amt(l.amt)) }));
   if (e.c && (same(e.c, e.who) || !ONACC.includes(e.why))) e.c = '';
@@ -512,7 +516,7 @@ async function saveEntry(e, msg) {
 }
 function toast(t, u) { undo = u || null; $('toast').innerHTML = `<span>${esc(t)}</span>${u ? '<button id="undo">Undo</button>' : ''}`; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => $('toast').hidden = true, u ? 9000 : 6000); }
 /* one save at a time; a failed one says why and changes nothing */
-async function run(fn, b) { if (busy) return; busy = true; if (b) b.disabled = true; try { await fn(); } catch (e) { const x = $('dlg').open && $('err') || view === 'setup' && $('serr'); if (x) x.textContent = e.message; else toast(e.message); } finally { busy = false; if (b?.isConnected) b.disabled = false; } }
+async function run(fn, b) { if (busy) return; busy = true; if (b) b.disabled = true; const dl = $('dlg').open; if (dl) $('dlg').inert = true; try { await fn(); } catch (e) { const x = $('dlg').open && $('err') || view === 'setup' && $('serr'); if (x) x.textContent = e.message; else toast(e.message); } finally { busy = false; $('dlg').inert = false; if (b?.isConnected) { b.disabled = false; if (dl && $('dlg').open) b.focus(); } } }
 
 /* ---------- loading ---------- */
 async function load() {
@@ -523,7 +527,7 @@ async function load() {
   D.inv = r.invoices.map(i => { const a = canon(i.party || i.contact) || 'No name', ok = n => PEOPLE.some(p => same(p, n)) || D.people.some(p => same(p.name, n));
     /* Uploadify started its numbers from 10,000 again in late 2025, so the older ones also carry their date. */
     const old = i.kind !== 'purchase' && +i.no >= 10000 && i.date < '2025-06-01'; return { ...i, key: (i.kind === 'purchase' ? 'P' : 'S') + i.no + (old ? '@' + i.date : ''), who: ok(a) || !i.contact || !ok(canon(i.contact)) ? a : canon(i.contact) }; }).sort((a, b) => b.date.localeCompare(a.date));
-  loadedAt = Date.now(); SET = null; draw();
+  D.got = D.inv.length > 0; loadedAt = Date.now(); SET = null; draw();
 }
 $('acts').innerHTML = [['in', 'Money in', 'Someone paid me'], ['out', 'Money out', 'I paid someone'], ['loan', 'Loan', 'Given, taken, paid back'], ['swap', 'Check / cash swap', 'Gave one, got the other'], ['move', 'Move money', 'Between my accounts'], ['deal', 'Complex deal', 'Several people or parts']].map(([k, a, b]) => `<button data-new="${k}"><b>${a}</b><span>${b}</span></button>`).join('');
 $('acts').style.display = 'none';
@@ -551,7 +555,7 @@ document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target
 document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'xfiles' && t.files.length) readExports([...t.files]); else if (t.id === 'files' && t.files.length) { const x = [...t.files].filter(isExport), b = [...t.files].filter(f => !isExport(f)); if (b.length) readFiles(b); if (x.length) readExports(x); } else if (t.dataset.ia) { const f = IMP[t.dataset.ia]; f.account = t.value; prep(f); draw(); } });
 document.addEventListener('submit', ev => {
   if (!['fm', 'setf'].includes(ev.target.id)) return; ev.preventDefault();
-  if (ev.target.id === 'fm') { const e = bad(); if (e) { $('err').textContent = e; return; } const b = $('save'); b.textContent = 'Saving…'; run(async () => { await saveEntry(tidy(F)); F0 = ''; F = null; $('dlg').close(); }, b).then(() => { if (b.isConnected) b.textContent = 'Save'; }); return; }
+  if (ev.target.id === 'fm') { const e = bad(); if (e) { $('err').textContent = e; return; } const b = $('save'); b.textContent = 'Saving…'; const f = F; run(async () => { await saveEntry(tidy(f)); if (F === f) { F0 = ''; F = null; $('dlg').close(); } }, b).then(() => { if (b.isConnected) b.textContent = 'Save'; }); return; }
   const s = { start: SET.start, accounts: SET.accounts.filter(a => String(a.n).trim()).map(a => ({ n: String(a.n).trim(), k: a.k, open: typeof a.open === 'number' ? a.open : signed(a.open) })) }, nm = s.accounts.map(a => a.n.toLowerCase());
   const err = !s.start ? 'Pick the day the book starts.' : new Set(nm).size < nm.length ? 'Two accounts have the same name.' : new Set(s.accounts.map(a => a.k)).size < nm.length ? 'Two accounts have the same last 4 digits.' : SET.accounts.some(a => typeof a.open === 'string' && a.open.trim() && !signed(a.open) && !/^[\s$0.,-]*$/.test(a.open)) ? 'Check the opening balances. Use numbers like 12,500.' : D.entries.some(e => e.t !== 'open' && e.date < s.start) ? 'Some entries are dated before that start day. Pick an earlier day or move them first.' : '';
   if (err) { $('serr').textContent = err; return; }
@@ -590,7 +594,7 @@ document.addEventListener('click', ev => {
   else if (t.id === 'useit') show(fresh('use', { who }));
   else if (t.id === 'shift') { const b = find(sum(D.entries).P, who).bal, l = lastTo(who); show(fresh('shift', { from: who, to: l, amt: Math.abs(b).toLocaleString('en-US'), side: b > 0 ? 'owes' : 'iowe' })); }
   else if (t.id === 'mv') { const e = D.entries.find(x => x.id === F.id), p = e.c || e.who; show(fresh('shift', { from: p, to: lastTo(p), amt: e.amt, rec: amt(e.amt), side: e.t === 'in' ? 'iowe' : 'owes', note: `${e.t === 'in' ? 'Received from' : 'Paid to'} ${e.who}, ${dlab(e.date)}` })); }
-  else if (t.id === 'cpy') { const s = 'Please enter in Uploadify:\n' + jobs().filter(j => !D.done[j.k] && !j.ok).map(j => `- ${j.x}. ${j.y}, ${dlab(j.e.date)}`).join('\n'); navigator.clipboard.writeText(s).then(() => t.textContent = 'Copied', () => t.textContent = 'Could not copy'); }
+  else if (t.id === 'cpy') { const s = 'Please enter in Uploadify:\n' + jobs().filter(j => !D.done[j.k] && !j.ok && !j.gone).map(j => `- ${j.x}. ${j.y}, ${dlab(j.e.date)}`).join('\n'); navigator.clipboard.writeText(s).then(() => t.textContent = 'Copied', () => t.textContent = 'Could not copy'); }
   else if (t.id === 'zcpy' || t.id === 'zagain') { const z = zLists(), l = (t.id === 'zcpy' ? z.post : z.check).slice(0, ZMAX); navigator.clipboard.writeText(zPrompt(l)).then(() => run(async () => { for (const e of l) if (!D.done['c' + zKey(e)]) D.done = await call('mark', 'c' + zKey(e), true); draw(); toast(`Copied ${l.length}. Paste it into a Claude chat with Zoho Books.`); }, t), () => toast('Could not copy. Try again.')); }
   else if (t.id === 'cntgo') { const s = $('cnt').value.trim(), v = amt(s); if (v || /^0+$/.test(s)) run(async () => { D.count = await call('saveSetting', 'count', { v, b: sum(D.entries).A[cashName()], d: today() }); draw(); }, t); else $('cnt').focus(); }
   else if (t.id === 'ren') { F = null; $('dlg').innerHTML = `<div class="head"><h2>Rename ${esc(who)}</h2><button type="button" id="cls">Close</button></div><label for="rn">New name<input id="rn" list="ppl" value="${esc(who)}" autocomplete="off"></label><p class="mut sm">Use a name that’s already in the book to join the two together. The old name will point to the new one from now on. Joining can’t be undone.</p><p class="err" id="err" role="alert"></p><div class="foot"><button class="go" id="rngo">Save</button></div>`; $('dlg').showModal(); }
@@ -609,6 +613,8 @@ function rename(to, b) {
     D.alias = await call('saveSetting', 'alias', al); $('dlg').close(); who = to; await load(); toast('Name changed');
   }, b);
 }
+/* An open form waits for its save: closing it early could take the next form down with it. */
+$('dlg').addEventListener('cancel', ev => { if (busy) ev.preventDefault(); });
 $('dlg').addEventListener('close', () => { if (F && F0 && JSON.stringify(F) !== F0) { const f = F; toast('Closed without saving', () => { show(f); F0 = 'x'; }); } F = null; });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && D && !busy && !$('dlg').open && !SET && !IMP.some(f => !f.done) && Date.now() - loadedAt > 120000) load().catch(() => {}); });
 const fail = e => { if (D) toast(e.message); else $('view').innerHTML = `<div class="box" style="margin-top:24px"><p><b>Your book didn’t load.</b></p><p>${esc(e.message)}</p><button id="again">Try again</button></div>`; };

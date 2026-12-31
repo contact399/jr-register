@@ -37,10 +37,11 @@ function readPdfStatement(lines, fileName){
     var an = line.match(/account\s*(?:number|no\.?|#)\s*:?\s*([\dXx*•\- ]{4,30})/i);       // a combined statement starts each account with its number
     if (an) { var d4 = an[1].replace(/[^\d]/g, ''); if (d4.length >= 4) { curL4 = d4.slice(-4); seenL4[curL4] = 1; sec = null; } }
     var eb = line.match(/ending balance\s*(?:on [A-Za-z]+ \d{1,2}, \d{4})?\s*\$?\s*(-?[\d,]+\.\d{2})/i); if (eb && !out.balance) out.balance = { amount: C.num(eb[1]), date: endD };
+    if (eb && curL4) (out.balances = out.balances || {})[curL4] = { amount: C.num(eb[1]), date: endD };
     if (/^(deposits and additions|deposits and other (additions|credits)|deposits|other credits|credits|additions)\b/.test(L)) { sec = 'in'; return; }
-    if (/^(checks paid|checks\b|withdrawals|other withdrawals|withdrawals and other (subtractions|debits)|electronic withdrawals|atm\s*&\s*debit|card purchases|debits|other debits|fees|service fees|other subtractions)/.test(L)) { sec = 'out'; return; }
+    if (/^(checks paid|checks\b|withdrawals|other withdrawals|withdrawals and other (subtractions|debits)|electronic withdrawals|atm\s*(&|and)\s*debit|card purchases|debits|other debits|fees|service fees|other subtractions)/.test(L)) { sec = 'out'; return; }
     if (/^transaction detail/.test(L)) { sec = 'sign'; return; }
-    if (/^daily (ending )?balance|^service charge summary|^overdraft|^interest/.test(L)) { sec = null; return; }
+    if (/^daily (ending |ledger )?balance|^service charge summary|^overdraft|^interest/.test(L)) { sec = null; return; }
     if (!sec || /^total\b|beginning balance|ending balance|^date\b/.test(L)) return;
     var cks = sec === 'out' && C.checkRow(line);
     if (cks) { cks.forEach(function(k){ out.lines.push({ date: dateOf(k.date[0], k.date[1], k.date[2]), amount: -k.amount, description: 'Check #' + k.no, bankType: '', checkNo: k.no, acctL4: curL4 }); }); return; }
@@ -50,8 +51,8 @@ function readPdfStatement(lines, fileName){
     var amtTok = sec === 'sign' && toks.length >= 2 ? toks[toks.length - 2] : toks[toks.length === 1 ? 0 : (sec === 'sign' ? toks.length - 2 : toks.length - 1)];
     if (sec !== 'sign' && toks.length >= 2 && bank === 'chase') amtTok = toks[toks.length - 1];
     var v = C.num(amtTok.s.replace(/[$()]/g, '').replace(/-$/, '')), neg = /^\(|^-|-$/.test(amtTok.s); if (!isFinite(v)) return; v = Math.abs(v);
-    var desc = m[5].slice(0, toks[0].i).replace(/\s+/g, ' ').trim() ;
-    out.lines.push({ date: dateOf(m[2], m[3], m[4]), amount: sec === 'in' ? v : sec === 'out' ? -v : (neg ? -v : v),
+    var desc = m[5].slice(0, toks[0].i).replace(/\s+/g, ' ').trim();
+    out.lines.push({ date: dateOf(m[2], m[3], m[4]), amount: sec === 'in' ? (neg ? -v : v) : sec === 'out' ? -v : (neg ? -v : v),
       description: (m[1] ? 'Check #' + m[1] + (desc ? ' ' + desc : '') : desc), bankType: '', checkNo: m[1] || '', acctL4: curL4 });
   });
   if (startD) out.period = [startD, endD];
