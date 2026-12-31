@@ -13,20 +13,25 @@ function toast(t, bad){ var d = document.createElement('div'); d.className = 'to
 function acct(k){ for (var i = 0; i < S.accounts.length; i++) if (S.accounts[i].key === k) return S.accounts[i]; return { key: k, name: k, kind: 'checking' }; }
 function aname(k){ var a = acct(k); return a.name || k; }
 function short(k){ var a = acct(k); return a.kind === 'cash' ? (a.name || 'Rokar') : (a.bank === 'Bank of America' ? 'BofA' : a.bank || k) + (a.last4 ? ' …' + a.last4 : ''); }
-function today(){ return S.today || new Date().toISOString().slice(0,10); }
+function today(){                                     // the date in New York now: a page left open overnight must not keep yesterday's
+  var n; try { n = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); } catch (e) {}
+  if (!/^\d{4}-\d\d-\d\d$/.test(n || '')) n = new Date().toISOString().slice(0, 10);
+  return S.today && S.today > n ? S.today : n;
+}
 function upsert(list){ (list||[]).forEach(function(r){ var i = S.rows.findIndex(function(x){ return x.id === r.id; }); if (i >= 0) S.rows[i] = r; else S.rows.push(r);
+  var y = String(r.date).slice(0, 4); delete YR[y]; if (S.years && /^\d{4}$/.test(y) && S.years.indexOf(y) < 0) S.years = S.years.concat(y).sort();   // the first line of a new year
   var j = S.loans.findIndex(function(x){ return x.id === r.id; }), own = r.category === 'Loans' || r.category === 'Paid for others';
   if (own) { if (j >= 0) S.loans[j] = r; else S.loans.push(r); } else if (j >= 0) S.loans.splice(j, 1); }); recount(); }   // moved off a person → off their ledger too
 /* Lines of another year. The server sends one year at a time (plus open lines), so anything that can run over New Year asks for its neighbours here. */
-var YR = {};
+var YR = {}, OLD_TABS = /^(simple|week|cash)$/;
 function yearGet(y){ y = String(y); return YR[y] || (YR[y] = call('yearRows', y).catch(function(e){ delete YR[y]; throw e; })); }
 function loadOld(){                                   // the years next to the one on screen → S.old
   if (S.oldFor === S.year) return;
   var want = S.year, ys = [Number(want) - 1, Number(want) + 1].map(String).filter(function(y){ return S.years.indexOf(y) >= 0; });
   S.oldFor = want; S.old = []; S.oldWait = ys.length > 0; S.oldErr = '';
   if (!ys.length) return;
-  Promise.all(ys.map(yearGet)).then(function(l){ if (S.year !== want) return; S.old = [].concat.apply([], l).filter(function(r){ return r.status !== 'void'; }); S.oldWait = false; if (S.tab === 'simple') render(); },
-    function(e){ if (S.year !== want) return; S.oldWait = false; S.oldErr = (e && e.message) || 'error'; if (S.tab === 'simple') render(); });
+  Promise.all(ys.map(yearGet)).then(function(l){ if (S.year !== want) return; S.old = [].concat.apply([], l).filter(function(r){ return r.status !== 'void'; }); S.oldWait = false; if (OLD_TABS.test(S.tab)) render(); },
+    function(e){ if (S.year !== want) return; S.oldWait = false; S.oldErr = (e && e.message) || 'error'; if (OLD_TABS.test(S.tab)) render(); });
 }
 function allRows(){ if (!S.old || !S.old.length) return S.rows; var have = {}; S.rows.forEach(function(r){ have[r.id] = 1; }); return S.rows.concat(S.old.filter(function(r){ return !have[r.id]; })); }
 function rowById(id){ var f = function(x){ return x.id === id; }; return S.rows.filter(f)[0] || S.loans.filter(f)[0] || (S.old || []).filter(f)[0]; }
@@ -69,11 +74,21 @@ function renderTabs(){
 }
 var FIND = {}, FIND_OWN = /^(register|people|partners|import|simple)$/;   // those tabs already have their own search box
 var VIEWKEY = '';
-function render(){ renderTabs(); var vk = S.tab + '|' + (S.tab === 'simple' ? NV.v : ''), same = vk === VIEWKEY, y = window.scrollY, ae = document.activeElement, fid = ae && ae.id && $('main').contains(ae) ? ae.id : '', sel = null;
+/* Choices made on Review cards but not saved yet, so a redraw (the Uploadify list arriving, say) doesn't wipe them. */
+function rvKey(r){ return [r.category, r.type, r.party].join('|'); }
+function rvHold(){
+  var o = []; document.querySelectorAll('.card[id^="rv-"]').forEach(function(el){
+    var id = el.id.slice(3), c = $('c-' + id), t = $('t-' + id), p = $('p-' + id), a = $('a-' + id), k = el.getAttribute('data-rv');
+    if (c && t && p && ([c.value, t.value, p.value].join('|') !== k || (a && a.checked))) o.push({ id: id, k: k, c: c.value, t: t.value, p: p.value, a: !!(a && a.checked) }); });
+  return o;
+}
+function rvPut(list){ list.forEach(function(x){ var el = $('rv-' + x.id); if (!el || el.getAttribute('data-rv') !== x.k) return;
+  $('c-' + x.id).value = x.c; $('t-' + x.id).outerHTML = typeSelect('t-' + x.id, x.c, x.t); $('p-' + x.id).value = x.p; if ($('a-' + x.id)) $('a-' + x.id).checked = x.a; }); }
+function render(){ var held = S.tab === 'review' ? rvHold() : []; renderTabs(); var vk = S.tab + '|' + (S.tab === 'simple' ? NV.v : ''), same = vk === VIEWKEY, y = window.scrollY, ae = document.activeElement, fid = ae && ae.id && $('main').contains(ae) ? ae.id : '', sel = null;
   if (fid) try { sel = [ae.selectionStart, ae.selectionEnd]; } catch (x) {}
   VIEWKEY = vk; if (!same) navPush(vk); var f = VIEWS[S.tab] || VIEWS.register;
   $('main').innerHTML = (FIND_OWN.test(S.tab) ? '' : '<div class="findbar"><input id="find-q" type="search" placeholder="Find on this tab: name, amount, invoice #…" value="' + esc(FIND[S.tab] || '') + '"><span id="find-n"></span></div>') +
-    (S.tab !== 'import' && S.accounts.length ? upNag() : '') + f(); window.scrollTo(0, same ? y : 0); after();
+    (S.tab !== 'import' && S.accounts.length ? upNag() : '') + f(); rvPut(held); window.scrollTo(0, same ? y : 0); after();
   if (same && fid && $(fid) && document.activeElement !== $(fid)) { $(fid).focus({ preventScroll: true }); if (sel && sel[0] != null) try { $(fid).setSelectionRange(sel[0], sel[1]); } catch (x) {} } }
 /* Phone Back button (New view pages): goes to the section you were on before, and closes an open box first, instead of leaving the site. */
 var NAVPOP = false;
@@ -133,11 +148,15 @@ VIEWS.review = function(){
 };
 function catSelect(id, val){ return '<select id="' + id + '" data-cat-for="' + id + '">' + ['<option value="">— pick —</option>'].concat(C.CATEGORIES.map(function(c){ return '<option' + (c === val ? ' selected' : '') + '>' + esc(c) + '</option>'; })).join('') + '</select>'; }
 var DEF_TYPE = { 'Expenses': 'Other', 'Sales': 'Sales receipt', 'Bills': 'Supplier invoice', 'Other income / refunds': 'Other', 'Owner / personal': 'Owner draw', 'Transfers': 'Between own accounts' };
-function defType(cat){ return DEF_TYPE[cat] || (C.TYPES[cat] || [''])[0]; }
+function defType(cat, dir){
+  if (dir === 'in' && cat === 'Loans') return 'Borrowed';               // money in can't be money we lent
+  if (dir === 'in' && cat === 'Paid for others') return 'Received for them';
+  return DEF_TYPE[cat] || (C.TYPES[cat] || [''])[0];
+}
 function typeSelect(id, cat, val){ var t = (C.TYPES[cat] || []).slice(); if (val && t.indexOf(val) < 0) t.unshift(val); return '<select id="' + id + '">' + ['<option value=""></option>'].concat(t.map(function(x){ return '<option' + (x === val ? ' selected' : '') + '>' + esc(x) + '</option>'; })).join('') + '</select>'; }
 function reviewCard(r){
   var k = C.keyOf(r.description), why = r.notes && /^Suggested:/.test(r.notes) ? r.notes.replace(/^Suggested:\s*/, '') : '';
-  return '<div class="card" id="rv-' + esc(r.id) + '">' +
+  return '<div class="card" id="rv-' + esc(r.id) + '" data-rv="' + esc(rvKey(r)) + '">' +
     '<div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(r.date) + ' · ' + esc(short(r.account)) + '</b><b class="' + r.dir + '">' + (r.dir === 'in' ? '+' : '−') + money(r.amount) + '</b></div>' +
     '<div class="desc">' + esc(r.description) + '</div>' + (why ? '<div class="small muted">' + esc(why) + '</div>' : '') +
     '<div class="row"><div><label>Category</label>' + catSelect('c-' + r.id, r.category) + '</div><div><label>Type</label>' + typeSelect('t-' + r.id, r.category, r.type) + '</div></div>' +
@@ -179,7 +198,7 @@ function notUplGo(b){
   }
   p.notes = C.withZoho(rest, z || 'not_yet');
   document.querySelectorAll('#sheet [data-act="nuGo"]').forEach(function(x){ x.disabled = true; });
-  call('update', [r.id], p).then(function(u){
+  cashMirror(r, p).then(function(){ return call('update', [r.id], p); }).then(function(u){
     upsert(u); closeSheet(); render();
     toast(v === 'broker' ? 'Broker deal · goes straight to Zoho' : v === 'expense' ? 'Expense · goes straight to Zoho' : 'Taken off Uploadify');
   }, function(x){ document.querySelectorAll('#sheet [data-act="nuGo"]').forEach(function(y){ y.disabled = false; }); toast(x.message, 1); });
@@ -202,7 +221,7 @@ VIEWS.zoho = function(){
   var info = F.zoho === 'before' ? '<div class="msg info">These are from before the clean Zoho start (Jan 1, 2027). They go into Zoho through the opening balances, so Claude doesn’t post them one by one.</div>'
     : F.zoho === 'other' ? '<div class="msg info">Straight-to-Zoho lines that aren’t expenses or broker deals (transfers, loans, taxes, owner, other income). Record them in Zoho, then tap Mark recorded in Zoho.</div>'
     : '<div class="msg info">Expenses and broker deals are now posted from <b>✦ New view → Zoho</b>: tick the lines, tap <b>Copy Zoho prompt</b>, paste it into a Claude chat that has Zoho Books, then tick each one off after you check it in Zoho. <div style="margin-top:8px">' + go + '</div></div>';
-  if (!list.length) return chips + info + '<div class="msg ok">Nothing here' + (isReady && String(S.today || '') < ZOHO_START ? ' yet. Posting starts with lines dated Jan 1, 2027.' : '.') + '</div>';
+  if (!list.length) return chips + info + '<div class="msg ok">Nothing here' + (isReady && today() < ZOHO_START ? ' yet. Posting starts with lines dated Jan 1, 2027.' : '.') + '</div>';
   return chips + info +
     list.slice(0, 300).map(function(r){ var a = nvzSent(r), k = zKind(r);
       return '<div class="card"><div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(r.party || r.description || '—') + '</b><b class="' + r.dir + '">' + (r.dir === 'in' ? '+' : '−') + money(r.amount) + '</b></div>' +
@@ -325,7 +344,7 @@ function pvLinkForm(payId){
   mine.forEach(function(a){ if (a.state === 'linked') cur[a.uplId] = a.amount; });
   var room = r2(Number(r.amount) - fixed.reduce(function(s, a){ return s + a.amount; }, 0));
   var kind = docWord(r);
-  var list = S.pay.upl.filter(function(u){ return (u.kind || 'invoice') === kind; }).map(function(u){ return { u: u, avail: r2(u.due - waitingOn(u.uplId, payId)), star: sameParty(u.party, r.party) || sameParty(u.contact, r.party) }; })
+  var list = S.pay.upl.filter(function(u){ return (u.kind || 'invoice') === kind; }).map(function(u){ return { u: u, avail: r2(u.due - waitingOn(u.uplId, payId) - fixed.reduce(function(s, a){ return s + (a.uplId === u.uplId && a.state === 'sent' ? a.amount : 0); }, 0)), star: sameParty(u.party, r.party) || sameParty(u.contact, r.party) }; })
     .filter(function(x){ return x.avail > 0.004 || cur[x.u.uplId]; })
     .sort(function(a, b){ return (b.star - a.star) || (a.star ? (a.u.date < b.u.date ? -1 : 1) : (a.u.date < b.u.date ? 1 : -1)); });
   if (PV.pre && PV.pre.split('|')[0] === payId && !Object.keys(cur).length) {   // tapped "Link this" on a suggestion
@@ -615,7 +634,7 @@ function uplBills(){
 VIEWS.cash = function(){
   var bal = S.balances.CASH || 0, rows = S.rows.filter(function(r){ return r.account === 'CASH' && r.status !== 'void'; }).sort(function(a,b){ return a.date < b.date ? 1 : a.date > b.date ? -1 : (a.id < b.id ? 1 : -1); });
   var last = S.years[S.years.length - 1] || S.year, running = bal, showRun = S.year >= last;
-  var counts = rows.filter(function(r){ return r.type === 'Cash count'; });
+  loadOld(); var counts = allRows().filter(function(r){ return r.account === 'CASH' && r.status !== 'void' && r.type === 'Cash count'; }).sort(function(a, b){ return a.date < b.date ? 1 : -1; });
   return '<div class="card"><div class="small muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:600">Rokar balance</div><div class="big">' + money(bal) + '</div>' +
     '<div class="small muted">' + (counts.length ? 'Last counted ' + esc(counts[0].date) : 'Not counted yet. Tap “Count Rokar” to set the starting amount.') + '</div>' +
     '<div class="row" style="margin-top:10px"><button type="button" class="btn" data-act="add" data-kind="cash">+ Rokar in / out</button><button type="button" class="btn ghost" data-act="count">Count Rokar</button></div></div>' +
@@ -952,7 +971,7 @@ VIEWS.import = function(){
 function weekBounds(){ var d = new Date(today() + 'T12:00:00'); d.setDate(d.getDate() + ((5 - d.getDay() + 7) % 7)); var fri = dIso(d); return { start: dAdd(fri, -6), fri: fri }; }
 function weekChecks(){
   if (!S.accounts.length) return [];
-  var W = weekBounds(), live = S.rows.filter(function(r){ return r.status !== 'void'; }), out = [];
+  loadOld(); var W = weekBounds(), live = allRows().filter(function(r){ return r.status !== 'void'; }), out = [];
   function add(id, st, title, detail, tab){ out.push({ id: id, st: st, title: title, detail: detail, tab: tab }); }
   // 1. bank files uploaded this week, no uncovered days
   var miss = [], gaps = [];
@@ -1119,10 +1138,11 @@ function readPdfStatement(lines, fileName){
     var an = line.match(/account\s*(?:number|no\.?|#)\s*:?\s*([\dXx*•\- ]{4,30})/i);       // a combined statement starts each account with its number
     if (an) { var d4 = an[1].replace(/[^\d]/g, ''); if (d4.length >= 4) { curL4 = d4.slice(-4); seenL4[curL4] = 1; sec = null; } }
     var eb = line.match(/ending balance\s*(?:on [A-Za-z]+ \d{1,2}, \d{4})?\s*\$?\s*(-?[\d,]+\.\d{2})/i); if (eb && !out.balance) out.balance = { amount: C.num(eb[1]), date: endD };
+    if (eb && curL4) (out.balances = out.balances || {})[curL4] = { amount: C.num(eb[1]), date: endD };
     if (/^(deposits and additions|deposits and other (additions|credits)|deposits|other credits|credits|additions)\b/.test(L)) { sec = 'in'; return; }
-    if (/^(checks paid|checks\b|withdrawals|other withdrawals|withdrawals and other (subtractions|debits)|electronic withdrawals|atm\s*&\s*debit|card purchases|debits|other debits|fees|service fees|other subtractions)/.test(L)) { sec = 'out'; return; }
+    if (/^(checks paid|checks\b|withdrawals|other withdrawals|withdrawals and other (subtractions|debits)|electronic withdrawals|atm\s*(&|and)\s*debit|card purchases|debits|other debits|fees|service fees|other subtractions)/.test(L)) { sec = 'out'; return; }
     if (/^transaction detail/.test(L)) { sec = 'sign'; return; }
-    if (/^daily (ending )?balance|^service charge summary|^overdraft|^interest/.test(L)) { sec = null; return; }
+    if (/^daily (ending |ledger )?balance|^service charge summary|^overdraft|^interest/.test(L)) { sec = null; return; }
     if (!sec || /^total\b|beginning balance|ending balance|^date\b/.test(L)) return;
     var cks = sec === 'out' && C.checkRow(line);
     if (cks) { cks.forEach(function(k){ out.lines.push({ date: dateOf(k.date[0], k.date[1], k.date[2]), amount: -k.amount, description: 'Check #' + k.no, bankType: '', checkNo: k.no, acctL4: curL4 }); }); return; }
@@ -1132,8 +1152,8 @@ function readPdfStatement(lines, fileName){
     var amtTok = sec === 'sign' && toks.length >= 2 ? toks[toks.length - 2] : toks[toks.length === 1 ? 0 : (sec === 'sign' ? toks.length - 2 : toks.length - 1)];
     if (sec !== 'sign' && toks.length >= 2 && bank === 'chase') amtTok = toks[toks.length - 1];
     var v = C.num(amtTok.s.replace(/[$()]/g, '').replace(/-$/, '')), neg = /^\(|^-|-$/.test(amtTok.s); if (!isFinite(v)) return; v = Math.abs(v);
-    var desc = m[5].slice(0, toks[0].i).replace(/\s+/g, ' ').trim() ;
-    out.lines.push({ date: dateOf(m[2], m[3], m[4]), amount: sec === 'in' ? v : sec === 'out' ? -v : (neg ? -v : v),
+    var desc = m[5].slice(0, toks[0].i).replace(/\s+/g, ' ').trim();
+    out.lines.push({ date: dateOf(m[2], m[3], m[4]), amount: sec === 'in' ? (neg ? -v : v) : sec === 'out' ? -v : (neg ? -v : v),
       description: (m[1] ? 'Check #' + m[1] + (desc ? ' ' + desc : '') : desc), bankType: '', checkNo: m[1] || '', acctL4: curL4 });
   });
   if (startD) out.period = [startD, endD];
@@ -1142,8 +1162,9 @@ function readPdfStatement(lines, fileName){
   return out;
 }
 function readFiles(files){
+  if (S.impBusy) return toast('Wait until the file being saved is done', 1);
   IMP = []; var n = files.length, done = 0, el = $('imp');
-  var fin = function(info){ info.account = guessAccount(info); IMP.push(info); if (++done === n) impYears().then(showImport); };
+  var fin = function(info){ info.account = guessAccount(info); IMP.push(info); if (++done === n) refreshRows().then(impYears, function(e){ S.impErr = e.message || 'error'; }).then(showImport); };   // compare with what is saved now, not when the page was opened
   if (el && [].some.call(files, function(f){ return /pdf$/i.test(f.name) || /pdf/.test(f.type); })) el.innerHTML = '<div class="msg info">Reading the PDF…</div>';
   [].forEach.call(files, function(f){
     var rd = new FileReader();
@@ -1156,6 +1177,11 @@ function readFiles(files){
   });
 }
 /* A file can reach into another year (a January statement that starts in December): get those lines too before comparing. */
+function refreshRows(){
+  var y = S.year; return call('boot', y).then(function(r){ if (!r || !r.rows || S.year !== y) return;
+    S.rows = r.rows; S.years = r.years || S.years; S.counts = r.counts; S.balances = r.balances; S.loans = r.loans || []; S.imports = r.imports || []; S.today = r.today || S.today;
+    S.accounts = r.accounts.sort(function(a,b){ return (a.order||99)-(b.order||99); }); YR = {}; S.oldFor = ''; renderTabs(); });
+}
 function impYears(){
   var ys = {}; S.impErr = '';
   IMP.forEach(function(info){ (info.allLines || info.lines).forEach(function(l){ [-5, 5].forEach(function(n){ var d = new Date(l.date + 'T12:00:00'); if (isNaN(d)) return; d.setDate(d.getDate() + n); ys[d.getFullYear()] = 1; }); }); });
@@ -1172,7 +1198,7 @@ function prepare(info){
   info.otherAcct = 0;
   if ((info.accountsL4 || []).length > 1) {                // combined statement: only this account's lines
     var mine = info.allLines.filter(function(l){ return a.last4 && l.acctL4 === a.last4; });
-    info.otherAcct = info.allLines.length - mine.length; info.lines = mine;
+    info.otherAcct = info.allLines.length - mine.length; info.lines = mine; info.balance = (info.balances || {})[a.last4] || null;   // each account in it has its own balance
   }
   var known = impAll();
   known.forEach(function(r){ if (r.hash) existing[r.hash] = 1; });
@@ -1182,36 +1208,35 @@ function prepare(info){
   // already in the register from the OTHER kind of file (same account, in/out, amount, within 3 days). A PDF also matches
   // any line on the same date (what was typed in by hand, or an earlier PDF). Logged entries (see isLogged) match any file, within 5 days.
   // A line whose own code is already here is settled first, so it can't use up the entry another line needs.
+  // One that only matches a bank line from before or after this file's dates is saved, but goes to Review: it may be a new payment.
   var here = {}; info.lines.forEach(function(l){ here[l.hash] = 1; });
   var near = known.filter(function(r){ return r.account === info.account && r.status !== 'void' && !(r.hash && here[r.hash]) && (isPdf || (r.hash && /\.pdf$/i.test(r.source || '')) || isLogged(r)); })
-    .map(function(r){ return { r: r, date: r.date, dir: r.dir, amt: Number(r.amount).toFixed(2), pdf: /\.pdf$/i.test(r.source || ''), log: isLogged(r), used: 0 }; });
-  function dayGap(a, b){ return Math.abs((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 864e5); }
-  function takeNear(o){ var amt = o.amount.toFixed(2), best = null;
-    near.forEach(function(x){ if (x.used || x.dir !== o.dir || x.amt !== amt) return; var g = dayGap(x.date, o.date);
-      if (g > (x.log ? 5 : 3) || (isPdf && x.pdf && g > 0)) return; if (!best || g < dayGap(best.date, o.date)) best = x; });
-    if (best) best.used = 1; return best; }
+    .map(function(r){ return { r: r, date: r.date, amt: (r.dir === 'in' ? 1 : -1) * Number(r.amount), pdf: /\.pdf$/i.test(r.source || ''), log: isLogged(r), bank: /^import:/.test(r.source || ''), text: r.party + ' ' + r.description }; });
+  var span = info.lines.reduce(function(m, l){ return [!m[0] || l.date < m[0] ? l.date : m[0], l.date > m[1] ? l.date : m[1]]; }, (info.period || ['', '']).slice());
+  var pairs = C.pairNear(info.lines.map(function(l){ return existing[l.hash] ? null : l; }), near, isPdf, span[0], span[1]);
   info.logged = [];
-  info.prepared = info.lines.map(function(l){
+  info.prepared = info.lines.map(function(l, n){
     var s = C.classify(l, a, rules), dir = l.amount >= 0 ? 'in' : 'out';
     var o = { hash: l.hash, date: l.date, dir: dir, amount: Math.abs(l.amount), description: l.description, ref: l.checkNo ? 'Check #' + l.checkNo : '',
       category: s.category, type: s.type, party: s.party, review: s.review, cash: s.type === 'To cash register' && !s.review, why: s.why };
-    var hit = existing[l.hash] ? {} : takeNear(o);
+    var pr = pairs[n], hit = existing[l.hash] ? {} : pr && !pr.edge ? pr.x : null;
+    if (pr && pr.edge) { o.review = true; o.cash = false; o.why = 'Same amount as a line on ' + pr.x.date + ', which is outside this file’s dates. OK it if it’s a new payment, void it if it’s the same one'; }
     if (hit) { o.dupe = 1; if (hit.log) { b.log++; info.logged.push({ line: o, r: hit.r }); } else b.dupe++; }
-    else if (s.review) b.review++; else if (s.category === 'Sales' || s.category === 'Bills') b.upl++; else if (o.cash) b.cash++; else if (s.category === 'Transfers' || s.category === 'Credit card payments') b.transfer++; else b.bank++;
+    else if (o.review) b.review++; else if (s.category === 'Sales' || s.category === 'Bills') b.upl++; else if (o.cash) b.cash++; else if (s.category === 'Transfers' || s.category === 'Credit card payments') b.transfer++; else b.bank++;
     return o;
   });
   info.buckets = b;
 }
 function showImport(){
   var el = $('imp'); if (!el) return;
-  if (S.impErr) { el.innerHTML = '<div class="msg bad">Couldn’t check last year’s lines (' + esc(S.impErr) + '), so nothing was compared. Choose the file again.</div>'; return; }
+  if (S.impErr) { el.innerHTML = IMP.filter(function(x){ return x.saved; }).map(function(x){ return '<div class="msg ok">' + esc(x.fileName) + ' is saved. ' + esc(x.result) + '</div>'; }).join('') + '<div class="msg bad">Couldn’t check what is already in the register (' + esc(S.impErr) + '). ' + (IMP.some(function(x){ return x.saved; }) ? 'If you have another file to save, choose it again.' : 'Nothing was compared or saved. Choose the file again.') + '</div>'; return; }
   el.innerHTML = IMP.map(function(info, i){
-    if (info.problems.length || !info.lines.length) return '<div class="card"><b>' + esc(info.fileName) + '</b><div class="msg bad">' + esc(info.problems[0] || 'No lines found in this file.') + '</div></div>';
+    if (info.problems.length || !(info.allLines || info.lines).length) return '<div class="card"><b>' + esc(info.fileName) + '</b><div class="msg bad">' + esc(info.problems[0] || 'No lines found in this file.') + '</div></div>';
     if (info.account && !info.saved && info.preparedFor !== info.account) { prepare(info); info.preparedFor = info.account; }
     var b = info.buckets || {}, from = info.lines.reduce(function(m, l){ return !m || l.date < m ? l.date : m; }, ''), to = info.lines.reduce(function(m, l){ return l.date > m ? l.date : m; }, '');
     return '<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(info.fileName) + '</b><span class="small muted">' + info.lines.length + ' lines · ' + esc(from) + ' → ' + esc(to) + '</span></div>' +
       '<div class="small muted">Looks like: ' + esc(info.label) + (info.balance ? ' · balance ' + money(info.balance.amount) + ' on ' + esc(info.balance.date) : '') + '</div>' +
-      '<label>Which account is this?</label><select data-imp-acct="' + i + '"><option value="">— pick the account —</option>' + S.accounts.filter(function(a){ return a.kind !== 'cash'; }).map(function(a){ return '<option value="' + esc(a.key) + '"' + (info.account === a.key ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') + '</select>' +
+      '<label>Which account is this?</label><select data-imp-acct="' + i + '"' + (S.impBusy ? ' disabled' : '') + '><option value="">— pick the account —</option>' + S.accounts.filter(function(a){ return a.kind !== 'cash'; }).map(function(a){ return '<option value="' + esc(a.key) + '"' + (info.account === a.key ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') + '</select>' +
       (info.account ? '<div class="tbl" style="margin-top:10px"><table>' +
         '<tr><td>Sales &amp; bills → Uploadify queue</td><td><b>' + b.upl + '</b></td></tr>' +
         '<tr><td>Cash withdrawals → Rokar</td><td><b>' + b.cash + '</b></td></tr>' +
@@ -1222,12 +1247,14 @@ function showImport(){
         (b.log ? '<tr><td class="muted">Same payment as one in your cash and wire log → kept once</td><td class="muted">' + b.log + '</td></tr>' : '') +
         (info.otherAcct ? '<tr><td class="muted">Other accounts in this combined statement (…' + esc((info.accountsL4 || []).join(', …')) + ') → left out; import them under their own account</td><td class="muted">' + info.otherAcct + '</td></tr>' : '') + '</table></div>' +
         (b.log ? '<details class="small" style="margin-top:8px"><summary>See the ' + b.log + ' kept once</summary>' + info.logged.map(function(x){ return '<div style="padding:5px 0;border-bottom:1px solid var(--line)">' + esc(x.line.date) + ' · ' + (x.line.dir === 'in' ? '+' : '−') + money(x.line.amount) + ' · bank: ' + esc(x.line.party || x.line.description) + '<br><span class="muted">your entry: ' + esc(x.r.date) + ' · ' + esc(x.r.party) + '</span></div>'; }).join('') + '</details>' : '') +
-        '<button type="button" class="btn full" data-act="impSave" data-i="' + i + '"' + (info.saved ? ' disabled' : '') + '>' + (info.saved ? 'Saved' : 'Save ' + (info.lines.length - b.dupe - (b.log || 0)) + ' lines') + '</button>' : '') +
+        '<button type="button" class="btn full" data-act="impSave" data-i="' + i + '"' + (info.saved || S.impBusy ? ' disabled' : '') + '>' + (info.saved ? 'Saved' : 'Save ' + (info.lines.length - b.dupe - (b.log || 0)) + ' lines') + '</button>' : '') +
       (info.result ? '<div class="msg ok">' + esc(info.result) + '</div>' : '') + '</div>';
   }).join('');
 }
 function impSave(i, btn){
   var info = IMP[i]; if (!info || !info.account) return toast('Pick the account first', 1);
+  if (S.impBusy) return toast('One file at a time. Wait until this one is saved.', 1);
+  S.impBusy = 1; document.querySelectorAll('[data-act=impSave],[data-imp-acct]').forEach(function(x){ x.disabled = true; });      // the next file is compared again once this one is in
   var lines = info.prepared.filter(function(o){ return !o.dupe; }).map(function(o){ var c = Object.assign({}, o); if (c.review && c.why) c.why = c.why; delete c.dupe; return c; });
   btn.disabled = true; var size = 250, parts = [], added = 0, matched = 0, dupes = 0;
   for (var k = 0; k < lines.length; k += size) parts.push(lines.slice(k, k + size));
@@ -1236,10 +1263,12 @@ function impSave(i, btn){
   var p = Promise.resolve();
   parts.forEach(function(part, j){ p = p.then(function(){ btn.textContent = 'Saving ' + (j + 1) + ' of ' + parts.length + '…';
     return call('importBatch', Object.assign({}, meta, { part: parts.length > 1, last: j === parts.length - 1, prev: { added: added, matched: matched, dupes: dupes }, from: info.period ? info.period[0] : info.prepared.reduce(function(m, o){ return !m || o.date < m ? o.date : m; }, ''), to: info.period ? info.period[1] : info.prepared.reduce(function(m, o){ return o.date > m ? o.date : m; }, '') }), part).then(function(r){ added += r.added.length; matched += r.matched; dupes += r.dupes; upsert(r.added); }); }); });
-  p.then(function(){ info.saved = 1; info.result = added + ' lines added · ' + matched + ' matched to entries you typed · ' + dupes + ' were already there.'; toast('Imported ' + info.fileName); return call('boot', S.year); })
-   .then(function(r){ if (r) { S.rows = r.rows; S.counts = r.counts; S.balances = r.balances; S.loans = r.loans || []; S.imports = r.imports || []; S.accounts = r.accounts.sort(function(a,b){ return (a.order||99)-(b.order||99); }); renderTabs(); }
-      YR = {}; S.oldFor = ''; IMP.forEach(function(x){ if (!x.saved) x.preparedFor = ''; }); return impYears(); }).then(function(){ showImport(); })   // a second file of the same account is compared again, now that this one is in
-   .catch(function(e){ toast(e.message, 1); btn.disabled = false; btn.textContent = 'Try again'; });
+  p.then(function(){ info.saved = 1; info.result = added + ' lines added · ' + matched + ' matched to entries you typed · ' + dupes + ' were already there.'; toast('Imported ' + info.fileName); return refreshRows(); })
+   .then(function(){ IMP.forEach(function(x){ if (!x.saved) x.preparedFor = ''; }); return impYears(); }).then(function(){ S.impBusy = 0; showImport(); })   // a second file of the same account is compared again, now that this one is in
+   .catch(function(e){ S.impBusy = 0; IMP.forEach(function(x){ if (!x.saved) x.preparedFor = ''; }); toast(e.message, 1);
+      if (info.saved) { S.impErr = e.message || 'error'; showImport(); return; }
+      document.querySelectorAll('[data-imp-acct]').forEach(function(x){ x.disabled = false; });
+      document.querySelectorAll('[data-act=impSave]').forEach(function(x){ var f = IMP[Number(x.getAttribute('data-i'))]; x.disabled = !!(f && f.saved); }); btn.disabled = false; btn.textContent = 'Try again'; });
 }
 
 /* ---------- add / edit ---------- */
@@ -1294,7 +1323,7 @@ function addForm(kind, preset){
     h += '<div class="seg" style="margin-bottom:4px"><button type="button" data-act="dir" data-v="in"' + (ED.dir === 'in' ? ' class="on"' : '') + '>Money in</button><button type="button" data-act="dir" data-v="out"' + (ED.dir === 'out' ? ' class="on"' : '') + '>Money out</button></div>';
     if (k === 'bank') h += '<label>Account</label><select id="f-acct">' + acctOptions(preset.account || 'CH7081', function(a){ return a.kind !== 'cash' && a.kind !== 'offset'; }) + '</select>';
     var cat = preset.category || (k === 'cash' ? (ED.dir === 'in' ? 'Sales' : 'Expenses') : (ED.dir === 'in' ? 'Sales' : 'Bills'));
-    h += '<div class="row"><div><label>Category</label>' + catSelect('f-cat', cat) + '</div><div><label>Type</label>' + typeSelect('f-type', cat, preset.type || defType(cat)) + '</div></div>' +
+    h += '<div class="row"><div><label>Category</label>' + catSelect('f-cat', cat) + '</div><div><label>Type</label>' + typeSelect('f-type', cat, preset.type || defType(cat, ED.dir)) + '</div></div>' +
       ppHtml('f-party', preset.party || '', 'Who (customer / vendor)', function(){ return ED && ED.dir === 'in'; }) +
       (k === 'bank' ? '<label>Check # / wire ref</label><input id="f-ref" value="">' : '');
   }
@@ -1400,7 +1429,7 @@ function addSave(btn){
   else if (ED.kind === 'loan') { if (!e.party) return toast('Whose loan is it?', 1); e.category = 'Loans'; e.type = ED.loanType; e.dir = C.LOAN_DIR[ED.loanType]; e.account = $('f-acct').value; e.uploadify = ''; }
   else { e.dir = ED.dir; e.category = $('f-cat').value; e.type = $('f-type').value; e.account = ED.kind === 'cash' ? 'CASH' : $('f-acct').value; if ($('f-ref')) e.ref = $('f-ref').value.trim(); if (!e.category) return toast('Pick a category', 1); }
   btn.disabled = true; btn.textContent = 'Saving…';
-  call('add', extra ? [e, extra] : [e]).then(function(r){ upsert(r); bumpBal(r); closeSheet(); toast(extra ? (extra.uploadify === 'to_record' ? 'Saved. The payment is in the Uploadify queue: link it to their invoice.' : 'Saved both sides.') : 'Saved'); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; btn.textContent = 'Save'; });
+  call('add', extra ? [e, extra] : [e]).then(function(r){ upsert(r); bumpBal(r); closeSheet(); toast(extra ? (extra.uploadify === 'to_record' ? 'Saved. The payment is in the Uploadify queue: link it to their invoice.' : 'Saved both sides.') : String(e.date).slice(0, 4) !== String(S.year) ? 'Saved in ' + String(e.date).slice(0, 4) + '. Change the year at the top to see it.' : 'Saved'); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; btn.textContent = 'Save'; });
 }
 function bumpBal(list, sign){ (list || []).forEach(function(r){ if (!r || r.status === 'void') return; S.balances[r.account] = Math.round(((S.balances[r.account] || 0) + (sign || 1) * signed(r)) * 100) / 100; }); }
 function countForm(){
@@ -1410,6 +1439,14 @@ function countForm(){
 }
 function countSave(btn){
   var c = C.amount($('f-count').value); if (!isFinite(c)) return toast('Type the counted amount, like 5,000 or 5k', 1);
+  var shown = S.balances.CASH || 0; btn.disabled = true;
+  refreshRows().then(function(){                      // another device may have added cash since this page opened
+    var now = S.balances.CASH || 0;
+    if (Math.abs(now - shown) > 0.004 && !confirm('Rokar changed since you opened this page. The register now says ' + money(now) + ', not ' + money(shown) + '.\n\nSave your count of ' + money(c) + '?')) { closeSheet(); render(); return; }
+    countPut(btn, c);
+  }, function(x){ btn.disabled = false; toast(x.message, 1); });
+}
+function countPut(btn, c){
   var diff = Math.round((c - (S.balances.CASH || 0)) * 100) / 100;
   if (Math.abs(diff) < 0.005) { btn.disabled = true;               // still log the count (as $0) so This week sees it
     return call('add', [{ date: $('f-date').value, account: 'CASH', dir: 'in', amount: 0, category: 'Adjustments', type: 'Cash count', party: 'Cash count', notes: 'Counted ' + money(c) + ', matches the register', uploadify: '', source: 'manual' }])
@@ -1443,32 +1480,33 @@ function saveRuleFor(r, cat, type, party){
     S.rules = S.rules.filter(function(x){ return !(x.key === rule.key && x.match === rule.match); }); S.rules.unshift(rule);
     var same = S.rows.filter(function(x){ return x.id !== r.id && x.dir === r.dir && x.review === '1' && x.status !== 'void' && C.keyOf(x.description) === key; });
     if (!same.length) return;
-    return call('update', same.map(function(x){ return x.id; }), { category: cat, type: type, party: party, review: '' }).then(function(u){ upsert(u); return cashMirrorAll(same, { category: cat, type: type }).then(function(){ toast('Also sorted ' + u.length + ' more like it'); }); });
+    return cashMirrorAll(same, { category: cat, type: type }).then(function(){ return call('update', same.map(function(x){ return x.id; }), { category: cat, type: type, party: party, review: '' }); }).then(function(u){ upsert(u); toast('Also sorted ' + u.length + ' more like it'); });
   });
 }
 /* Cash taken out of the bank has a twin line in Rokar. This keeps the two together: sorted as cash → the twin is there, once;
-   changed to something else, or voided → the twin is voided too; amount or date corrected → the twin follows. */
+   changed to something else, or voided → the twin is voided too; amount or date corrected → the twin follows.
+   Always called before the line itself is saved: if either step fails, the line is still as it was and saving again finishes the job. */
 function isCashOut(o){ return o.type === 'To cash register' && o.category === 'Transfers'; }
+function twinIn(rows, r){ return rows.filter(function(x){ return x.account === 'CASH' && x.dir === 'in' && x.type === 'To cash register' && ((r.link && x.id === r.link) || (x.link && x.link === r.id) || String(x.notes || '').indexOf('[' + r.id + ']') >= 0); })[0]; }
 function cashTwin(r){
-  var look = function(rows){ return rows.filter(function(x){ return x.account === 'CASH' && x.dir === 'in' && x.type === 'To cash register' && ((r.link && x.id === r.link) || (x.link && x.link === r.id) || String(x.notes || '').indexOf('[' + r.id + ']') >= 0); })[0]; };
-  var t = look(S.rows); if (t || String(r.date).slice(0, 4) === String(S.year)) return Promise.resolve(t || null);
-  return yearGet(String(r.date).slice(0, 4)).then(function(rows){ return look(rows) || null; });
+  var t = twinIn(S.rows, r); if (t || String(r.date).slice(0, 4) === String(S.year)) return Promise.resolve(t || null);
+  return yearGet(String(r.date).slice(0, 4)).then(function(rows){ return twinIn(rows, r) || null; });
 }
 function cashMirror(r, p){
-  var now = { category: p.category != null ? p.category : r.category, type: p.type != null ? p.type : r.type }, want = isCashOut(now) && (p.status || r.status) !== 'void', was = isCashOut(r);
-  if (r.account === 'CASH' || r.dir !== 'out' || (!want && !was)) return Promise.resolve(null);
+  var now = { category: p.category != null ? p.category : r.category, type: p.type != null ? p.type : r.type }, want = isCashOut(now) && (p.status || r.status) !== 'void' && (p.dir || r.dir) === 'out' && (p.account || r.account) !== 'CASH', was = isCashOut(r);
+  if (r.account === 'CASH' || r.dir !== 'out' || (!want && !was && !twinIn(S.rows, r))) return Promise.resolve(null);
   var amt = p.amount != null ? p.amount : r.amount, day = p.date || r.date;
   return cashTwin(r).then(function(t){
     if (t) {
       var on = t.status !== 'void', ch = {};
       if (on !== want) ch.status = want ? 'active' : 'void';
-      if (want && p.amount != null && r2(t.amount) !== r2(amt)) ch.amount = amt;       // the withdrawal was corrected: Rokar follows
+      if (want && (p.amount != null || !on) && r2(t.amount) !== r2(amt)) ch.amount = amt;       // the withdrawal was corrected: Rokar follows
       if (want && day !== r.date && t.date !== day) ch.date = day;
       if (!Object.keys(ch).length) return null;
       return call('update', [t.id], ch).then(function(u){ bumpBal([t], -1); bumpBal(u); upsert(u); return u[0]; });
     }
     if (want && r.link && !/^bank:/.test(r.link))      // its twin was voided in an earlier visit: bring it back
-      return call('update', [r.link], p.amount != null ? { status: 'active', amount: amt } : { status: 'active' }).then(function(u){ if (u.length) { upsert(u); bumpBal(u); } return u[0]; });
+      return call('update', [r.link], { status: 'active', amount: amt, date: day }).then(function(u){ if (u.length) { upsert(u); bumpBal(u); } return u[0]; });
     if (!want) return null;
     return call('addOnce', [{ date: day, account: 'CASH', dir: 'in', amount: amt, category: 'Transfers', type: 'To cash register', party: 'From ' + r.account, notes: 'Cash taken out of the bank [' + r.id + ']', uploadify: '', source: 'manual-link' }])
       .then(function(c){ var had = S.rows.some(function(x){ return x.id === c[0].id; }); upsert(c); if (!had) bumpBal(c); return c[0]; });
@@ -1488,8 +1526,8 @@ function editSave(btn, extra, okMsg){
   if (extra) Object.keys(extra).forEach(function(k){ p[k] = extra[k]; });
   var always = $('e-always') && $('e-always').checked;
   var saved = false; btn.disabled = true;
-  call('update', [ED.id], p).then(function(u){ saved = true; bumpBal([r], -1); upsert(u); bumpBal(u); return cashMirror(r, p); }).then(function(){ return always ? saveRuleFor(r, p.category, p.type, p.party) : null; })
-    .then(function(){ closeSheet(); toast(okMsg || 'Saved'); render(); }).catch(function(x){ if (saved) render(); toast(saved ? 'The line was saved, but not everything after it. Tap Save again. ' + x.message : x.message, 1); btn.disabled = false; });
+  cashMirror(r, p).then(function(){ return call('update', [ED.id], p); }).then(function(u){ saved = true; bumpBal([r], -1); upsert(u); bumpBal(u); return always ? saveRuleFor(r, p.category, p.type, p.party) : null; })
+    .then(function(){ closeSheet(); toast(okMsg || 'Saved'); render(); }).catch(function(x){ if (saved) render(); toast(saved ? 'The line was saved, but the “Always” rule wasn’t. Tap Save again. ' + x.message : x.message, 1); btn.disabled = false; });
 }
 function reviewOk(id, btn, thenLink, extra){
   var r = S.rows.filter(function(x){ return x.id === id; })[0], cat = $('c-' + id).value, type = $('t-' + id).value, party = $('p-' + id).value.trim();
@@ -1497,11 +1535,13 @@ function reviewOk(id, btn, thenLink, extra){
   var always = $('a-' + id) && $('a-' + id).checked, p = { category: cat, type: type, party: party, review: '', notes: noSug(r.notes) };
   if (cat === 'Loans') { p.type = type || (r.dir === 'out' ? 'Lent money' : 'Borrowed'); }
   if (C.ZOHO_ONLY_TYPES.indexOf(p.type) >= 0) p.uploadify = '';
+  else if (cat !== 'Sales' && cat !== 'Bills' && r.uploadify === 'to_record') p.uploadify = '';      // no longer a sale or a bill: out of the Uploadify queue
   if (C.needsZoho(cat) && !C.zohoStatus(p.notes)) p.notes = C.withZoho(p.notes, 'not_yet');
   if (extra) Object.keys(extra).forEach(function(k){ p[k] = extra[k]; });
   btn.disabled = true;
-  call('update', [id], p).then(function(u){ upsert(u); return cashMirror(r, p); }).then(function(){ return always ? saveRuleFor(r, cat, p.type, party) : null; })
-    .then(function(){ var c = $('rv-' + id); if (c) c.remove(); renderTabs(); if (!S.counts.review) render();
+  cashMirror(r, p).then(function(){ return call('update', [id], p); }).then(function(u){ upsert(u); return always ? saveRuleFor(r, cat, p.type, party) : null; })
+    .then(function(){ document.querySelectorAll('.card[id^="rv-"]').forEach(function(c){ var x = rowById(c.id.slice(3)); if (!x || x.review !== '1') c.remove(); }); renderTabs();   // this one, and any “Always” sorted with it
+      if (!S.counts.review) render();
       if (extra && extra.uploadify === '') toast('Sorted · not for Uploadify');
       if (!thenLink) return;
       var nr = S.rows.filter(function(x){ return x.id === id; })[0];
@@ -1519,14 +1559,26 @@ function acceptAll(btn){
   cashMirrorAll(list.filter(isCashOut), {}).then(function(){ return call('update', list.map(function(r){ return r.id; }), { review: '' }); }).then(function(u){ upsert(u); toast('Accepted ' + u.length); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; });
 }
 function quickSet(id, patch, msg){
-  call('update', [id], patch).then(function(u){ upsert(u); render(); toast(msg); }).catch(function(x){ toast(x.message, 1); });
+  call('update', [id], patch).then(function(u){ upsert(u); render(); toast(msg); }).catch(function(x){ render(); toast(x.message, 1); });      // redrawn, so the button works again
 }
 function setUpl(id, v){ call('update', [id], { uploadify: v }).then(function(u){ upsert(u); render(); toast(v === 'recorded' ? 'Marked recorded' : 'Back in the queue'); }).catch(function(x){ toast(x.message, 1); }); }
+/* Two lines that were saved together on the Opening balance account and cancel out ("Used for their purchase", "Paid someone for us"). */
+function pairOf(r){
+  if (r.account !== 'OFFSET') return null;
+  var kind = function(x){ var n = String(x.notes || ''); return x.type === 'Used for their purchase' ? 'u1' : /^Paid with their money we hold/.test(n) ? 'u2' : /^Holding for us · from /.test(n) ? 'v1' : /^Paid to .+ for us/.test(n) ? 'v2' : ''; };
+  var k = kind(r), want = { u1: 'u2', u2: 'u1', v1: 'v2', v2: 'v1' }[k]; if (!want) return null;
+  var low = function(s){ return String(s || '').trim().toLowerCase(); };
+  var l = allRows().filter(function(x){ return x.id !== r.id && x.account === 'OFFSET' && x.dir !== r.dir && x.date === r.date && r2(x.amount) === r2(r.amount) && (x.status === 'void') === (r.status === 'void') && kind(x) === want &&
+    (k.charAt(0) === 'u' ? low(x.party) === low(r.party) : low(k === 'v1' ? r.notes : x.notes).indexOf('from ' + low(k === 'v1' ? x.party : r.party)) >= 0); });
+  return l.filter(function(x){ return x.addedAt && x.addedAt === r.addedAt; })[0] || l[0] || null;
+}
 function voidIt(btn){
-  var r = rowById(ED.id), undo = r.status === 'void';
-  if (!undo && !confirm('Void this line? It stays in the sheet but stops counting.')) return;
+  var r = rowById(ED.id), undo = r.status === 'void', q = pairOf(r), p = { status: undo ? 'active' : 'void' }, both = q ? [r, q] : [r];
+  var other = q ? '\n\nIts other half goes with it: ' + (q.party || '—') + ', ' + q.type + ', ' + money(q.amount) + '.' : '';
+  if (!undo && !confirm('Void this line? It stays in the sheet but stops counting.' + other)) return;
   btn.disabled = true;
-  call('update', [ED.id], { status: undo ? 'active' : 'void' }).then(function(u){ S.balances[r.account] = Math.round(((S.balances[r.account] || 0) + (undo ? 1 : -1) * signed(r)) * 100) / 100; upsert(u); return cashMirror(r, { status: undo ? 'active' : 'void' }); }).then(function(){ closeSheet(); toast(undo ? 'Restored' : 'Voided'); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; });
+  cashMirror(r, p).then(function(){ return call('update', both.map(function(x){ return x.id; }), p); }).then(function(u){ bumpBal(both, -1); bumpBal(u); upsert(u);
+    closeSheet(); toast((undo ? 'Restored' : 'Voided') + (q ? ' both halves' : '')); render(); }).catch(function(x){ toast(x.message, 1); btn.disabled = false; });
 }
 function acctForm(key){
   var a = key ? acct(key) : {};
@@ -1586,7 +1638,7 @@ function nvUplHand(r){ return r.status !== 'void' && C.needsUploadify(r.category
 function nvWeekChecks(){
   var rows = S.rows.filter(function(r){ return r.status !== 'void'; });
   var todo = rows.filter(nvTodo).length, cl = rows.filter(nvClaude).length, upl = rows.filter(nvUplHand).length;
-  var counts = rows.filter(function(r){ return r.account === 'CASH' && r.type === 'Cash count'; }).map(function(r){ return r.date; }).sort();
+  var counts = allRows().filter(function(r){ return r.status !== 'void' && r.account === 'CASH' && r.type === 'Cash count'; }).map(function(r){ return r.date; }).sort();
   var last = counts[counts.length - 1] || '', wk = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
   var mism = nvLedgers().filter(function(x){ return x.upl.length && x.reg.length; }).length;
   var zl = nvzLists(), zp = zl.post.length + zl.hand.length, zc = zl.check.length;
@@ -1690,7 +1742,8 @@ function nvPatch(k, f, r){
     if (f.done) p.uploadify = 'recorded'; else if (!/^bill_/.test(r.uploadify || '')) p.uploadify = 'to_record';
     return p; }
   if (!NV_MAP[k]) return 'Choose a category';
-  p.category = NV_MAP[k]; p.type = f.type || defType(p.category); if (f.party) p.party = f.party;
+  p.category = NV_MAP[k]; p.type = f.type || defType(p.category, r.dir); if (f.party) p.party = f.party;
+  if (r.uploadify === 'to_record') p.uploadify = '';      // no longer a sale or a purchase: out of the Uploadify queue
   return p;
 }
 function nvSave(b, r){
@@ -1712,10 +1765,10 @@ function nvSave(b, r){
     if (body) p.notes = (notes.replace(/\s*·?\s*For Zoho: [^·]*/g, '') + ' · For Zoho: ' + body).replace(/^\s*·\s*/, '').slice(0, 590);
   }
   b.disabled = true; b.textContent = 'Saving…';
-  call('update', [r.id], p).then(function(res){
+  cashMirror(r, p).then(function(){                   // cash taken out ↔ Rokar
+    return call('update', [r.id], p);
+  }).then(function(res){
     upsert(res); NV.pk = null;
-    return cashMirror(r, p);                         // cash taken out ↔ Rokar
-  }).then(function(){
     if (/^s\s*:/i.test(cmd)) return call('askShivansh', r.id, JR.token(), body).then(function(){ closeSheet(); load(S.year); toast('Saved · task sent to Shivansh'); });
     if (/^z\s*:/i.test(cmd)) { closeSheet(); NV.v = 'zoho'; var nr = S.rows.filter(function(x){ return x.id === r.id; })[0] || r;
       if (acct(nr.account).zoho) NV.zt[r.id] = 1; render();
@@ -2088,16 +2141,17 @@ function sgSave(g){
   on.forEach(function(r){ var p = sgPatch(g, d, r); if (typeof p === 'string') bad = bad || p; else items.push({ r: r, p: p }); });
   if (bad) { toast(bad, 1); var el = $('sg-party'); if (el && /^Who/.test(bad)) el.focus(); return; }
   var shown = sgShown(), at = shown.map(function(x){ return x.key; }).indexOf(g.key), nextG = (shown[at + 1] || shown[at - 1] || {}).key || null, nextC = g.check ? (g.rows[g.rows.indexOf(on[0]) + 1] || g.rows[0]).id : '';
-  var rules = [], f = sgFields(d), twins = [], keep = on.map(function(r){ return JSON.parse(JSON.stringify(r)); });
+  var rules = [], f = sgFields(d), twins = NV.tw && NV.tw.key === g.key ? NV.tw.list : [], keep = on.map(function(r){ return JSON.parse(JSON.stringify(r)); });
   if (sgAlways(g, d)) { var seen = {}; on.forEach(function(r){ var k = C.keyOf(r.description); if (k && !seen[k]) { seen[k] = 1; rules.push(k); } }); }
   sgBusy('Saving…');
-  sgSend(items, 'Saving').then(function(){
+  Promise.resolve().then(function(){                  // Rokar first: if it fails, the line is still here to save again
     return items.reduce(function(q, x){ return q.then(function(){ return cashMirror(x.r, x.p).then(function(c){ if (c && c.id) twins.push({ id: c.id, on: c.status !== 'void' }); }); }); }, Promise.resolve());
-  }).then(function(){
+  }).then(function(){ return sgSend(items, 'Saving'); }).then(function(){
     return rules.reduce(function(q, k){ return q.then(function(){ var was = S.rules.filter(function(x){ return x.key === k && x.match === 'key'; })[0] || null, p = items[0].p;
       return call('saveRule', { key: k, match: 'key', category: p.category, type: p.type, party: f.party || g.name }).then(function(rule){ S.rules = S.rules.filter(function(x){ return !(x.key === rule.key && x.match === rule.match); }); S.rules.unshift(rule); rules.was = (rules.was || []).concat([{ key: k, was: was }]); }); }); }, Promise.resolve());
   }).then(function(){ return ''; }, function(e){ return e; }).then(function(err){
     var got = keep.filter(function(r){ return !nvTodo(rowById(r.id)); }), p = items[0].p, lab = SG_LBL[d.k];
+    NV.tw = err && got.length < on.length ? { key: g.key, list: twins } : null;   // kept for Undo once the rest is saved
     NV.busy = ''; NV.undo = got.length ? { rows: got, twins: twins, rules: rules.was || [], txt: (got.length === 1 ? 'Saved ' + (p.party || got[0].party || 'the line') : 'Saved ' + got.length + ' from ' + (p.party || g.name)) + ' as ' + lab.charAt(0).toLowerCase() + lab.slice(1) + '.' } : null;
     if (!err) { NV.dr = null; if (g.check && g.rows.length > 1) NV.ci = nextC; else if (!sgGroups().some(function(x){ return x.key === g.key; })) NV.g = nextG; }
     render(); sgInView();
@@ -2108,7 +2162,7 @@ function sgInView(){ var c = $('sg-card'); if (!c) return; var top = c.getBoundi
 function sgUndo(){
   var u = NV.undo; if (!u || NV.busy) return; sgBusy('Undoing…');
   sgSend(u.rows.map(function(r){ return { r: r, p: { category: r.category, type: r.type, party: r.party, ref: r.ref, uploadify: r.uploadify, review: r.review, notes: r.notes } }; }), 'Undoing').then(function(){
-    return u.twins.reduce(function(q, t){ return q.then(function(){ return call('update', [t.id], { status: t.on ? 'void' : 'active' }).then(function(x){ x.forEach(function(r){ bumpBal([{ account: r.account, dir: r.dir, amount: r.amount }], t.on ? -1 : 1); }); upsert(x); }); }); }, Promise.resolve());
+    return u.twins.reduce(function(q, t){ return q.then(function(){ var c = rowById(t.id); if (c && (c.status === 'void') === t.on) return; return call('update', [t.id], { status: t.on ? 'void' : 'active' }).then(function(x){ x.forEach(function(r){ bumpBal([{ account: r.account, dir: r.dir, amount: r.amount }], t.on ? -1 : 1); }); upsert(x); }); }); }, Promise.resolve());
   }).then(function(){
     return u.rules.reduce(function(q, x){ return q.then(function(){ return (x.was && x.was.priority === 'user' ? call('saveRule', x.was) : call('deleteRule', x.key, 'key')).then(function(){ S.rules = S.rules.filter(function(y){ return !(y.key === x.key && y.match === 'key'); }); if (x.was) S.rules.unshift(x.was); }); }); }, Promise.resolve());
   }).then(function(){ NV.undo = null; toast('Put back'); }, function(e){ toast('Couldn’t put everything back: ' + e.message, 1); }).then(function(){ NV.busy = ''; NV.dr = null; NV.g = sgKey(u.rows[0]); NV.ci = u.rows[0].id; render(); sgInView(); });
@@ -2145,14 +2199,13 @@ function download(name, text){ var b = new Blob(['﻿' + text], { type: 'text/cs
 
 /* ---------- full backup ---------- */
 function backupAll(btn){
-  var years = S.years.slice(); if (!years.length) years = [S.year];
-  btn.disabled = true; var all = [], i = 0;
+  btn.disabled = true; var all = [], i = 0, years = [];
   function next(){
     if (i >= years.length) return Promise.resolve();
     var y = years[i++]; btn.textContent = 'Getting ' + y + '…';
     return call('yearRows', y).then(function(r){ all = all.concat(r); return next(); });
   }
-  next().then(function(){
+  refreshRows().then(function(){ years = S.years.slice(); if (!years.length) years = [S.year]; return next(); }).then(function(){
     var cols = ['id','date','account','dir','amount','category','type','party','description','notes','ref','uploadify','review','billed','status','source','hash','link','addedAt','updatedAt'];
     function q(v){ v = String(v == null ? '' : v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g,'""') + '"' : v; }
     all.sort(function(a,b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.id < b.id ? -1 : 1); });
@@ -2185,11 +2238,11 @@ document.addEventListener('click', function(e){
   if (act === 'billed') return quickSet(id, { billed: 'billed' }, 'Marked billed');
   if (act === 'billCancel') return quickSet(id, { uploadify: '' }, 'Taken out of the queue');
   if (act === 'billQueue') { var kv = b.getAttribute('data-v'); return editSave(b, { uploadify: kv }, kv === 'bill_expense' ? 'Queued for Uploadify as an expense' : 'Queued for Uploadify as a non-stock bill'); }
-  if (act === 'kind') { var keep = $('f-amt') ? $('f-amt').value : ''; addForm(b.getAttribute('data-v')); if ($('f-amt')) $('f-amt').value = keep; return; }
+  if (act === 'kind') { var keep = {}; ['f-amt', 'f-date', 'f-party', 'f-notes'].forEach(function(x){ if ($(x)) keep[x] = $(x).value; }); addForm(b.getAttribute('data-v')); Object.keys(keep).forEach(function(x){ if ($(x)) $(x).value = keep[x]; }); return; }
   if (act === 'dir' || act === 'ltype') {
     if (act === 'dir') ED.dir = b.getAttribute('data-v'); else ED.loanType = b.getAttribute('data-v');
     b.parentNode.querySelectorAll('button').forEach(function(x){ x.classList.toggle('on', x === b); });
-    if (act === 'dir' && $('f-cat')) { var c = ED.kind === 'cash' ? (ED.dir === 'in' ? 'Sales' : 'Expenses') : (ED.dir === 'in' ? 'Sales' : 'Bills'); $('f-cat').value = c; $('f-type').outerHTML = typeSelect('f-type', c, defType(c)); }
+    if (act === 'dir' && $('f-cat')) { var c = ED.kind === 'cash' ? (ED.dir === 'in' ? 'Sales' : 'Expenses') : (ED.dir === 'in' ? 'Sales' : 'Bills'); $('f-cat').value = c; $('f-type').outerHTML = typeSelect('f-type', c, defType(c, ED.dir)); }
     return hint();
   }
   if (act === 'addSave') return addSave(b);
@@ -2242,7 +2295,8 @@ document.addEventListener('change', function(e){
   if (el.hasAttribute('data-imp-acct')) { var info = IMP[Number(el.getAttribute('data-imp-acct'))]; info.account = el.value; info.saved = 0; info.result = ''; info.preparedFor = ''; return showImport(); }
   if (el.hasAttribute('data-cat-for')) {         // category changed → refresh its type list
     var tid = el.id.replace(/^c-/, 't-').replace(/^f-cat$/, 'f-type').replace(/^e-cat$/, 'e-type'), te = $(tid);
-    if (te) te.outerHTML = typeSelect(tid, el.value, defType(el.value));
+    var cr = /^c-/.test(el.id) ? rowById(el.id.slice(2)) : null, cd = cr ? cr.dir : el.id === 'e-cat' ? ($('e-dir') || {}).value : ED && ED.dir;
+    if (te) te.outerHTML = typeSelect(tid, el.value, defType(el.value, cd));
     return hint();
   }
   if (el.id === 'f-acct') hint();

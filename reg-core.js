@@ -283,6 +283,8 @@
     var d = ' ' + String(line.description || '').toUpperCase() + ' ', inn = line.amount > 0, t = line.bankType || '';
     var kind = (account && account.kind) || 'checking', cp = counterparty(line.description), key = keyOf(line.description);
     var r = findRule(rules, key, d); if (r && !ruleFits(r, inn)) r = null;
+    // only the first word matched ("DAVID COHEN" for DAVID LEVY): good enough for a shop or a utility, never for a person
+    if (r && r.firstOnly && !(kind === 'card' || t === 'DEBIT_CARD' || /CARD PURCHASE|CHECKCARD/.test(d) || (!inn && r.category === 'Expenses' && /ORIG CO NAME/.test(d)))) r = null;
     if (r && r.priority === 'user') return sug(r.category, r.type, r.party || titleCase(cp), 'Your rule', false);
 
     // cards
@@ -329,7 +331,7 @@
     if (/NYC DEPT OF FIN/.test(d)) return sug('Taxes', 'NYC tax', 'NYC Dept of Finance', 'Tax payment', false);
     if (/PAYROLL/.test(d) || t === 'BASIC_PAYROLL') return sug('Expenses', 'Payroll', 'Payroll', 'Payroll', false);
     if (/INTEREST (PAYMENT|EARNED|PAID)/.test(d)) return sug('Other income / refunds', 'Interest', account.bank || 'Bank', 'Interest', false);
-    if (!inn && (t === 'FEE_TRANSACTION' || /\bFEE\b|SERVICE CHARGE|MONTHLY MAINTENANCE|WIRE FEE/.test(d)))
+    if (!inn && (t === 'FEE_TRANSACTION' || (/\bFEE\b/.test(d) && t !== 'WIRE_OUTGOING' && !/ZELLE|WIRE TRANSFER VIA|A\/C:|BNF:/.test(d)) || /SERVICE CHARGE|MONTHLY MAINTENANCE|WIRE FEE/.test(d)))
       return sug('Expenses', 'Bank fees', account.bank || 'Bank', 'Bank fee', false);
     if (inn && /REFUND|REVERSAL|FEE REBATE/.test(d) && /FEE|CHARGE/.test(d))
       return sug('Other income / refunds', 'Bank credit / fee reversal', account.bank || 'Bank', 'Fee refunded', false);
@@ -341,7 +343,7 @@
     if (inn && /RETURN(ED)? (OF )?(WIRE|FUNDS)|WIRE RETURN/.test(d)) return sug('Other income / refunds', 'Returned outgoing wire', titleCase(cp), 'Wire came back', true);
 
     // platform payouts
-    if (inn && /1STDIBS|SHOPIFY|SQUARE INC|SQ \*|PAYMENTECH|STRIPE|PAYPAL|ETSY|EBAY|CHRONO24/.test(d)) {
+    if (inn && !/ZELLE/.test(d) && /\b(1STDIBS|SHOPIFY|SQUARE INC|SQ \*|PAYMENTECH|STRIPE|PAYPAL|ETSY|EBAY|CHRONO24)/.test(d)) {
       var plat = (d.match(/1STDIBS|SHOPIFY|SQUARE|PAYMENTECH|STRIPE|PAYPAL|ETSY|EBAY|CHRONO24/) || [''])[0];
       return sug('Sales', 'Platform payout', titleCase(plat === '1STDIBS' ? '1stdibs' : plat), 'Payout from a selling platform', false);
     }
@@ -400,7 +402,7 @@
     if (user) return user;
     if (exact) return exact;
     if (pre) return pre;
-    if (first.length && first.every(function (r) { return r.category === first[0].category && r.type === first[0].type; })) return first[0];
+    if (first.length && first.every(function (r) { return r.category === first[0].category && r.type === first[0].type; })) return Object.assign({}, first[0], { firstOnly: true });
     return null;
   }
 
@@ -419,6 +421,29 @@
       l.hash = seen[h] > 1 ? h + '.' + seen[h] : h;
     });
     return lines;
+  }
+
+  /* The same payment is worded differently in a CSV and in a PDF, so those are paired by amount and date instead.
+     lines: [{date, amount}] (or null for one already settled); near: what is already saved [{date, amt (signed), pdf, log, bank, text}].
+     Closest dates pair first. A bank line dated outside this file's own dates (lo to hi) can't really be in it, so that pair comes back
+     marked edge: the caller must not skip the line without saying so. */
+  function pairNear(lines, near, pdf, lo, hi) {
+    function dayNo(s) { return Math.round(Date.parse(s + 'T12:00:00Z') / 864e5); }
+    function words(s) { return String(s || '').toUpperCase().match(/[A-Z]{3,}/g) || []; }
+    lines.forEach(function (l) { if (!l) return; if (!lo || l.date < lo) lo = l.date; if (!hi || l.date > hi) hi = l.date; });
+    var by = {}, c = [], out = [], used = [];
+    near.forEach(function (x, j) { var k = Number(x.amt).toFixed(2); (by[k] = by[k] || []).push({ x: x, j: j, d: dayNo(x.date) }); });
+    lines.forEach(function (l, i) {
+      if (!l) return; var d = dayNo(l.date), w = words(l.description);
+      (by[Number(l.amount).toFixed(2)] || []).forEach(function (n) {
+        var x = n.x, g = Math.abs(n.d - d); if (g > (x.log ? 5 : 3) || (pdf && x.pdf && g > 0)) return;
+        var xw = words(x.text);
+        c.push({ i: i, j: n.j, x: x, g: g, edge: !!x.bank && (x.date < lo || x.date > hi), same: w.filter(function (y) { return xw.indexOf(y) >= 0; }).length });
+      });
+    });
+    c.sort(function (a, b) { return a.edge - b.edge || a.g - b.g || b.same - a.same || a.i - b.i || a.j - b.j; });
+    c.forEach(function (p) { if (out[p.i] || used[p.j]) return; out[p.i] = { x: p.x, edge: p.edge }; used[p.j] = 1; });
+    return out;
   }
 
   /* ---------- learn rules from sorted history ---------- */
@@ -442,7 +467,7 @@
   var api = { CATEGORIES: CATEGORIES, TYPES: TYPES, LOAN_DIR: LOAN_DIR, UPLOADIFY_CATS: UPLOADIFY_CATS, ZOHO_ONLY_TYPES: ZOHO_ONLY_TYPES,
     goesTo: goesTo, needsUploadify: needsUploadify, needsZoho: needsZoho, zohoStatus: zohoStatus, withZoho: withZoho,
     parseCSV: parseCSV, readFile: readFile, counterparty: counterparty, keyOf: keyOf, knownName: knownName, isBank: isBank, classify: classify,
-    hashOf: hashOf, hashLines: hashLines, learn: learn, isoDate: isoDate, num: num, amount: amount, checkRow: checkRow, titleCase: titleCase };
+    hashOf: hashOf, hashLines: hashLines, pairNear: pairNear, learn: learn, isoDate: isoDate, num: num, amount: amount, checkRow: checkRow, titleCase: titleCase };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.JRReg = api;
 })(this);
 
